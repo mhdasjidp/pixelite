@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">PixelStudio</string>
+    <string name="tab_presets">Presets</string>
+    <string name="tab_text">Text</string>
+    <string name="tab_objects">Objects</string>
+    <string name="tab_background">Canvas</string>
+    <string name="tab_filters">Filters</string>
+    <string name="action_add">Add Element</string>
+    <string name="action_save">Save &amp; Export</string>
+    <string name="action_share">Share Image</string>
+    <string name="action_quotes">Quotes Library</string>
+    <string name="action_menu">More Options</string>
+    <string name="action_quick_edit">Quick Edit</string>
+    <string name="action_delete">Delete Selected</string>
+    <string name="action_undo">Undo</string>
+    <string name="action_redo">Redo</string>
+    <string name="action_zoom">Zoom Lock</string>
+    <string name="action_grid">Grid &amp; Guides</string>
+    <string name="action_layers">Layers Panel</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_commit">Apply</string>
+</resources>
