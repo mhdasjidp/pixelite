@@ -285,21 +285,14 @@ object BuiltInContent {
     )
 
     val starterTemplates: List<BuiltInTemplate> = listOf(
-        BuiltInTemplate("tpl_default", "Default", 0xFF1976D2.toInt(), 0xFF26C6DA.toInt()) {
+        BuiltInTemplate("tpl_default", "Default", 0xFFFFFFFF.toInt(), 0xFF1976D2.toInt()) {
             PixelProject(
                 name = "Default Studio",
                 background = BackgroundConfig(
                     mode = BackgroundMode.COLOR,
                     colorSpec = ColorSpec(
-                        isGradient = true,
-                        gradient = GradientSpec(
-                            GradientDirection.DIAGONAL_TL_BR,
-                            listOf(
-                                GradientStop(0f, 0xFF1A237E.toInt()),
-                                GradientStop(0.55f, 0xFF0277BD.toInt()),
-                                GradientStop(1f, 0xFF00838F.toInt())
-                            )
-                        )
+                        isGradient = false,
+                        solidColor = 0xFFFFFFFF.toInt()
                     )
                 ),
                 layers = listOf(
@@ -307,13 +300,13 @@ object BuiltInContent {
                         name = "New Text",
                         type = LayerType.TEXT,
                         x = 540f, y = 540f, width = 760f, height = 180f,
-                        shadow = ShadowConfig(enabled = true, blurRadius = 16f, offsetX = 4f, offsetY = 8f),
+                        shadow = ShadowConfig(enabled = false, blurRadius = 16f, offsetX = 4f, offsetY = 8f),
                         textConfig = TextLayerConfig(
                             text = "New Text",
                             fontSize = 112f,
                             fontId = "montserrat",
-                            bold = true,
-                            fill = ColorSpec(solidColor = 0xFFFFFFFF.toInt())
+                            bold = false,
+                            fill = ColorSpec(solidColor = 0xFF212121.toInt())
                         )
                     )
                 )

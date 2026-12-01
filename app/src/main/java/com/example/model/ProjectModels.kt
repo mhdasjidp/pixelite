@@ -416,16 +416,8 @@ enum class BackgroundMode {
 data class BackgroundConfig(
     val mode: BackgroundMode = BackgroundMode.COLOR,
     val colorSpec: ColorSpec = ColorSpec(
-        isGradient = true,
-        solidColor = 0xFF263238.toInt(),
-        gradient = GradientSpec(
-            direction = GradientDirection.DIAGONAL_TL_BR,
-            stops = listOf(
-                GradientStop(0f, 0xFF1A237E.toInt()),
-                GradientStop(0.55f, 0xFF0277BD.toInt()),
-                GradientStop(1f, 0xFF00838F.toInt())
-            )
-        )
+        isGradient = false,
+        solidColor = 0xFFFFFFFF.toInt()
     ),
     val textureResName: String = "img_tex_abstract",
     val imagePath: String? = null,

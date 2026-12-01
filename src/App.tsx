@@ -88,9 +88,9 @@ const RTL_REGEX = /[\u0591-\u07FF\uFB1D-\uFDFD\uFE70-\uFEFC]/;
 export default function App() {
   const [canvasW, setCanvasW] = useState(1080);
   const [canvasH, setCanvasH] = useState(1080);
-  const [bgMode, setBgMode] = useState<'color' | 'transparent' | 'gradient' | 'image'>('gradient');
-  const [bgColor, setBgColor] = useState('#1A237E');
-  const [bgColor2, setBgColor2] = useState('#0D47A1');
+  const [bgMode, setBgMode] = useState<'color' | 'transparent' | 'gradient' | 'image'>('color');
+  const [bgColor, setBgColor] = useState('#FFFFFF');
+  const [bgColor2, setBgColor2] = useState('#FFFFFF');
   const [bgImage, setBgImage] = useState<string | null>(null);
 
   const [layers, setLayers] = useState<LayerItem[]>([
