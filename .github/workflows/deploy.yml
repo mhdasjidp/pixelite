@@ -32,13 +32,8 @@ jobs:
 
       - name: Install dependencies and build
         run: |
-          if [ -f package.json ]; then
-            npm install
-            npm run build
-          else
-            mkdir -p dist
-            echo "{\"buildId\": \"$(date +%s000)\"}" > dist/version.json
-          fi
+          npm install
+          npm run build
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

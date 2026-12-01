@@ -1,4 +1,5 @@
 import { defineConfig, Plugin } from 'vite';
+import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 
@@ -24,5 +25,5 @@ export default defineConfig({
   define: {
     __APP_BUILD_ID__,
   },
-  plugins: [versionFilePlugin()],
+  plugins: [react(), versionFilePlugin()],
 });
