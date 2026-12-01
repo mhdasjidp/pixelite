@@ -20,6 +20,7 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    buildConfigField("String", "APP_BUILD_ID", "\"${System.currentTimeMillis()}\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -142,3 +143,24 @@ dependencies {
   "ksp"(libs.androidx.room.compiler)
   "ksp"(libs.moshi.kotlin.codegen)
 }
+
+val copyDebugApkToRoot = tasks.register("copyDebugApkToRoot") {
+  val srcApk = layout.buildDirectory.file("outputs/apk/debug/app-debug.apk")
+  val destApk = rootProject.layout.projectDirectory.file("app-debug.apk")
+  inputs.file(srcApk)
+  outputs.file(destApk)
+  doLast {
+    val srcFile = srcApk.get().asFile
+    val dstFile = destApk.asFile
+    if (srcFile.exists()) {
+      srcFile.copyTo(dstFile, overwrite = true)
+    }
+  }
+}
+
+tasks.configureEach {
+  if (name == "assembleDebug") {
+    finalizedBy(copyDebugApkToRoot)
+  }
+}
+

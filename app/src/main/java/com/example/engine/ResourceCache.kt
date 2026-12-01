@@ -41,6 +41,11 @@ class ResourceCache(private val context: Context) {
         typefaceCache.remove(fontId)
     }
 
+    fun clearCaches() {
+        typefaceCache.clear()
+        bitmapCache.evictAll()
+    }
+
     fun getBaseTypeface(fontId: String): Typeface {
         typefaceCache[fontId]?.let { return it }
 

@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.*
 import com.example.engine.CanvasRenderer
 import com.example.engine.ResourceCache
@@ -75,6 +76,43 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     repository.saveAutosave(_uiState.value.project)
                 }
             }
+        }
+        checkForAppUpdate()
+    }
+
+    fun checkForAppUpdate() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val currentBuildId = BuildConfig.APP_BUILD_ID
+            val remoteBuildId = runCatching {
+                val app = getApplication<Application>()
+                val localVersionFile = java.io.File(app.filesDir, "version.json")
+                if (localVersionFile.exists()) {
+                    org.json.JSONObject(localVersionFile.readText()).optString("buildId", "")
+                } else {
+                    ""
+                }
+            }.getOrDefault("")
+            val hasDiff = remoteBuildId.isNotBlank() && remoteBuildId != currentBuildId
+            _uiState.update { it.copy(updateAvailable = hasDiff) }
+        }
+    }
+
+    fun performAppUpdateReload(onReloadActivity: () -> Unit) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                val app = getApplication<Application>()
+                app.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+                java.io.File(app.filesDir, "version.json").writeText("{\"buildId\": \"${BuildConfig.APP_BUILD_ID}\"}")
+            }
+            resourceCache.clearCaches()
+            _uiState.update {
+                it.copy(
+                    updateAvailable = false,
+                    renderVersion = it.renderVersion + 1,
+                    statusMessage = "Cache cleared & app updated to latest build"
+                )
+            }
+            onReloadActivity()
         }
     }
 

@@ -26,7 +26,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import android.app.Activity
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.BackgroundMode
@@ -54,6 +58,20 @@ fun PixelStudioScreen(
     var photoPickTarget by remember { mutableStateOf(PhotoPickTarget.IMPORT_OBJECT) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var colorPickerRefBitmap by remember { mutableStateOf<Bitmap?>(null) }
+
+    // Check for build update on load and whenever app becomes visible (ON_RESUME)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                vm.checkForAppUpdate()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     // Snackbar feedback
     LaunchedEffect(state.statusMessage) {
@@ -208,7 +226,12 @@ fun PixelStudioScreen(
                         onToggleGrid = { vm.toggleGrid() },
                         onToggleSnap = { vm.toggleSnap() },
                         onOpenGridEditor = { vm.openTool(ActiveTool.GRID_EDITOR) },
-                        onToggleLayers = { vm.toggleLayersDrawer() }
+                        onToggleLayers = { vm.toggleLayersDrawer() },
+                        onTriggerUpdate = {
+                            vm.performAppUpdateReload {
+                                (context as? Activity)?.recreate()
+                            }
+                        }
                     )
                 }
 

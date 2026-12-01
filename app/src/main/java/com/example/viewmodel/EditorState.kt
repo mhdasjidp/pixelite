@@ -172,9 +172,10 @@ data class EditorUiState(
     val savedStyles: List<SavedTextStyle> = emptyList(),
     val customFonts: List<CustomFontEntity> = emptyList(),
     val recentFontIds: List<String> = emptyList(),
-    // Toast / Feedback
+    // Toast / Feedback & Build Update state
     val statusMessage: String? = null,
-    val renderVersion: Long = 0L
+    val renderVersion: Long = 0L,
+    val updateAvailable: Boolean = false
 ) {
     val selectedLayer: LayerItem?
         get() = project.layers.firstOrNull { it.id == selectedLayerId }

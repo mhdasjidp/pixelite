@@ -3,6 +3,7 @@ package com.example.ui.workspace
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
@@ -57,7 +58,8 @@ fun StudioTopBars(
     onToggleGrid: () -> Unit,
     onToggleSnap: () -> Unit,
     onOpenGridEditor: () -> Unit,
-    onToggleLayers: () -> Unit
+    onToggleLayers: () -> Unit,
+    onTriggerUpdate: () -> Unit = {}
 ) {
     var showAddMenu by remember { mutableStateOf(false) }
     var showSaveMenu by remember { mutableStateOf(false) }
@@ -157,6 +159,46 @@ fun StudioTopBars(
             }
 
             Spacer(Modifier.weight(1f))
+
+            // Compact Update button with active update badge dot
+            Box(
+                modifier = Modifier
+                    .padding(end = 2.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(
+                        if (state.updateAvailable) Color(0xFFFFB300).copy(alpha = 0.25f)
+                        else Color.White.copy(alpha = 0.14f)
+                    )
+                    .testTag("top_update_btn")
+                    .clickable { onTriggerUpdate() }
+                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SystemUpdateAlt,
+                        contentDescription = "Update App",
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Update",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White
+                    )
+                    if (state.updateAvailable) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFFFC107))
+                        )
+                    }
+                }
+            }
 
             IconButton(
                 onClick = onToggleDarkDock,
