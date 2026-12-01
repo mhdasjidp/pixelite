@@ -1,8 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/app_icon_fg"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.172"
+        android:scaleY="0.172"
+        android:translateX="9.968"
+        android:translateY="9.968">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M145,120 H295 C390,120 425,175 425,250 C425,325 380,355 295,355 H215 V420 H145 Z M215,190 V285 H295 C335,285 355,270 355,250 C355,230 335,190 295,190 Z" />
+    </group>
+</vector>

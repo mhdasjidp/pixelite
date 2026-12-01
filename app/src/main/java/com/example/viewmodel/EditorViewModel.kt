@@ -306,7 +306,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 text = initialText,
                 fontSize = 86f,
                 fontId = "montserrat",
-                bold = true,
+                bold = false,
                 fill = ColorSpec(solidColor = 0xFFFFFFFF.toInt())
             )
         )
@@ -810,12 +810,45 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun importCustomFont(uri: Uri, name: String) {
         viewModelScope.launch {
-            val entity = repository.importCustomFont(uri, name)
-            if (entity != null) {
-                showStatus("Font '${entity.displayName}' added to My Fonts")
+            val imported = repository.importCustomFonts(uri, name)
+            if (imported.isNotEmpty()) {
+                imported.forEach { entity ->
+                    resourceCache.registerCustomFont(entity.id, entity.filePath)
+                }
+                val first = imported.first()
+                // Immediately apply newly imported font if a text layer is selected
+                val sel = _uiState.value.selectedLayer
+                if (sel != null && sel.type == LayerType.TEXT) {
+                    recordRecentFont(first.id)
+                    updateSelectedLayer(commitToUndo = false) { layer ->
+                        val tc = layer.textConfig ?: return@updateSelectedLayer layer
+                        val cleanedRanges = tc.ranges.mapNotNull { r ->
+                            val cleared = r.copy(fontId = null)
+                            if (cleared.color == null && cleared.bold == null && cleared.italic == null &&
+                                cleared.underline == null && cleared.fontId == null
+                            ) null else cleared
+                        }
+                        layer.copy(textConfig = tc.copy(fontId = first.id, ranges = cleanedRanges))
+                    }
+                } else {
+                    _uiState.update { it.copy(renderVersion = it.renderVersion + 1) }
+                }
+                val msg = if (imported.size == 1) {
+                    "Font '${first.displayName}' added & applied"
+                } else {
+                    "Imported ${imported.size} fonts (${first.displayName} applied)"
+                }
+                showStatus(msg)
             } else {
-                showStatus("Failed to import font file")
+                showStatus("Invalid font file. Please pick a valid .ttf, .otf, or font .zip")
             }
+        }
+    }
+
+    fun deleteCustomFont(entity: CustomFontEntity) {
+        viewModelScope.launch {
+            repository.deleteCustomFont(entity)
+            showStatus("Removed '${entity.displayName}'")
         }
     }
 

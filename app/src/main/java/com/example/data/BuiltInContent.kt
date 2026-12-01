@@ -52,18 +52,28 @@ enum class ExportQualityPreset(val label: String, val scale: Float) {
 object BuiltInContent {
 
     val builtInFonts: List<BuiltInFont> = listOf(
-        BuiltInFont("montserrat", "Montserrat", "Sans", R.font.montserrat),
-        BuiltInFont("inter", "Inter", "Sans", R.font.inter),
-        BuiltInFont("roboto", "Roboto", "Sans", R.font.roboto),
-        BuiltInFont("oswald", "Oswald", "Display", R.font.oswald),
-        BuiltInFont("bebas_neue", "Bebas Neue", "Display", R.font.bebas_neue),
-        BuiltInFont("anton", "Anton", "Impact", R.font.anton),
-        BuiltInFont("bangers", "Bangers", "Comic", R.font.bangers),
-        BuiltInFont("playfair_display", "Playfair Display", "Serif", R.font.playfair_display),
-        BuiltInFont("pacifico", "Pacifico", "Script", R.font.pacifico),
-        BuiltInFont("lobster", "Lobster", "Script", R.font.lobster),
-        BuiltInFont("dancing_script", "Dancing Script", "Script", R.font.dancing_script),
-        BuiltInFont("jetbrains_mono", "JetBrains Mono", "Mono", R.font.jetbrains_mono)
+        BuiltInFont("montserrat", "Montserrat", "Latin", R.font.montserrat),
+        BuiltInFont("inter", "Inter", "Latin", R.font.inter),
+        BuiltInFont("roboto", "Roboto", "Latin", R.font.roboto),
+        BuiltInFont("oswald", "Oswald", "Latin", R.font.oswald),
+        BuiltInFont("bebas_neue", "Bebas Neue", "Latin", R.font.bebas_neue),
+        BuiltInFont("anton", "Anton", "Latin", R.font.anton),
+        BuiltInFont("bangers", "Bangers", "Latin", R.font.bangers),
+        BuiltInFont("playfair_display", "Playfair Display", "Latin", R.font.playfair_display),
+        BuiltInFont("pacifico", "Pacifico", "Latin", R.font.pacifico),
+        BuiltInFont("lobster", "Lobster", "Latin", R.font.lobster),
+        BuiltInFont("dancing_script", "Dancing Script", "Latin", R.font.dancing_script),
+        BuiltInFont("jetbrains_mono", "JetBrains Mono", "Latin", R.font.jetbrains_mono),
+        // Malayalam fonts
+        BuiltInFont("noto_sans_malayalam", "Noto Sans Malayalam", "Malayalam", R.font.noto_sans_malayalam),
+        BuiltInFont("noto_serif_malayalam", "Noto Serif Malayalam", "Malayalam", R.font.noto_serif_malayalam),
+        BuiltInFont("gayathri", "Gayathri", "Malayalam", R.font.gayathri),
+        BuiltInFont("chilanka", "Chilanka", "Malayalam", R.font.chilanka),
+        // Arabic fonts
+        BuiltInFont("cairo", "Cairo", "Arabic", R.font.cairo),
+        BuiltInFont("amiri", "Amiri", "Arabic", R.font.amiri),
+        BuiltInFont("reem_kufi", "Reem Kufi", "Arabic", R.font.reem_kufi),
+        BuiltInFont("aref_ruqaa", "Aref Ruqaa", "Arabic", R.font.aref_ruqaa)
     )
 
     val builtInTextures: List<BuiltInTexture> = listOf(

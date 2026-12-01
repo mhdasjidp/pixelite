@@ -122,23 +122,112 @@ class ProjectRepository(private val context: Context) {
     }
 
     suspend fun importCustomFont(uri: Uri, displayName: String): CustomFontEntity? = withContext(Dispatchers.IO) {
+        val imported = importCustomFonts(uri, displayName)
+        imported.firstOrNull()
+    }
+
+    suspend fun importCustomFonts(uri: Uri, displayName: String): List<CustomFontEntity> = withContext(Dispatchers.IO) {
         runCatching {
-            val ext = if (displayName.lowercase().endsWith(".otf")) "otf" else "ttf"
-            val id = "custom_${UUID.randomUUID().toString().take(8)}"
-            val dest = File(fontsDir, "$id.$ext")
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(dest).use { output -> input.copyTo(output) }
-            } ?: return@withContext null
-            val cleanName = displayName.substringBeforeLast(".").ifBlank { "Custom Font" }
-            val entity = CustomFontEntity(
-                id = id,
-                displayName = cleanName,
-                filePath = dest.absolutePath,
-                addedAt = System.currentTimeMillis()
-            )
-            dao.upsertCustomFont(entity)
-            entity
-        }.getOrNull()
+            val tempFile = File(context.cacheDir, "font_import_${UUID.randomUUID()}.tmp")
+            try {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(tempFile).use { output -> input.copyTo(output) }
+                } ?: return@withContext emptyList()
+
+                if (!tempFile.exists() || tempFile.length() < 64L) return@withContext emptyList()
+
+                val header = ByteArray(4)
+                tempFile.inputStream().use { it.read(header) }
+
+                // Check if user selected a ZIP archive containing .ttf/.otf files
+                val isZip = header[0] == 0x50.toByte() && header[1] == 0x4B.toByte() &&
+                    (header[2] == 0x03.toByte() || header[2] == 0x05.toByte())
+                if (isZip) {
+                    val entities = mutableListOf<CustomFontEntity>()
+                    java.util.zip.ZipInputStream(tempFile.inputStream().buffered()).use { zis ->
+                        var entry = zis.nextEntry
+                        while (entry != null && entities.size < 12) {
+                            val name = entry.name
+                            val lower = name.lowercase()
+                            if (!entry.isDirectory && !lower.contains("__macosx") &&
+                                (lower.endsWith(".ttf") || lower.endsWith(".otf") || lower.endsWith(".ttc"))
+                            ) {
+                                val baseName = name.substringAfterLast("/")
+                                val ext = baseName.substringAfterLast(".", "ttf").lowercase()
+                                val id = "custom_${UUID.randomUUID().toString().take(8)}"
+                                val dest = File(fontsDir, "$id.$ext")
+                                FileOutputStream(dest).use { out -> zis.copyTo(out) }
+                                if (isValidFontFile(dest)) {
+                                    val cleanName = baseName.substringBeforeLast(".").ifBlank { "Custom Font" }
+                                    val entity = CustomFontEntity(
+                                        id = id,
+                                        displayName = cleanName,
+                                        filePath = dest.absolutePath,
+                                        addedAt = System.currentTimeMillis()
+                                    )
+                                    dao.upsertCustomFont(entity)
+                                    entities.add(entity)
+                                } else {
+                                    dest.delete()
+                                }
+                            }
+                            zis.closeEntry()
+                            entry = zis.nextEntry
+                        }
+                    }
+                    return@withContext entities
+                }
+
+                // Direct .ttf / .otf / .ttc font file
+                val ext = when {
+                    displayName.lowercase().endsWith(".otf") -> "otf"
+                    displayName.lowercase().endsWith(".ttc") -> "ttc"
+                    header[0] == 'O'.code.toByte() && header[1] == 'T'.code.toByte() -> "otf"
+                    else -> "ttf"
+                }
+                val id = "custom_${UUID.randomUUID().toString().take(8)}"
+                val dest = File(fontsDir, "$id.$ext")
+                tempFile.copyTo(dest, overwrite = true)
+
+                if (!isValidFontFile(dest)) {
+                    dest.delete()
+                    return@withContext emptyList()
+                }
+
+                val cleanName = displayName.substringBeforeLast(".").ifBlank { "Custom Font" }
+                val entity = CustomFontEntity(
+                    id = id,
+                    displayName = cleanName,
+                    filePath = dest.absolutePath,
+                    addedAt = System.currentTimeMillis()
+                )
+                dao.upsertCustomFont(entity)
+                listOf(entity)
+            } finally {
+                tempFile.delete()
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun isValidFontFile(file: File): Boolean {
+        if (!file.exists() || file.length() < 64L) return false
+        val h = ByteArray(4)
+        val read = runCatching { file.inputStream().use { it.read(h) } }.getOrDefault(0)
+        if (read < 4) return false
+        val isTrueType = h[0] == 0x00.toByte() && h[1] == 0x01.toByte() && h[2] == 0x00.toByte() && h[3] == 0x00.toByte()
+        val isAppleTrue = h[0] == 't'.code.toByte() && h[1] == 'r'.code.toByte() && h[2] == 'u'.code.toByte() && h[3] == 'e'.code.toByte()
+        val isOpenType = h[0] == 'O'.code.toByte() && h[1] == 'T'.code.toByte() && h[2] == 'T'.code.toByte() && h[3] == 'O'.code.toByte()
+        val isCollection = h[0] == 't'.code.toByte() && h[1] == 't'.code.toByte() && h[2] == 'c'.code.toByte() && h[3] == 'f'.code.toByte()
+        if (!isTrueType && !isAppleTrue && !isOpenType && !isCollection) return false
+
+        return runCatching {
+            val tf = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                android.graphics.Typeface.Builder(file).build() ?: android.graphics.Typeface.createFromFile(file)
+            } else {
+                android.graphics.Typeface.createFromFile(file)
+            }
+            tf != null && tf != android.graphics.Typeface.DEFAULT
+        }.getOrDefault(false)
     }
 
     suspend fun deleteCustomFont(entity: CustomFontEntity) = withContext(Dispatchers.IO) {
@@ -149,12 +238,16 @@ class ProjectRepository(private val context: Context) {
     suspend fun copyImageUriToLocal(uri: Uri): String? = withContext(Dispatchers.IO) {
         runCatching {
             val file = File(mediaDir, "img_${UUID.randomUUID()}.png")
+            val decodeOpts = BitmapFactory.Options().apply {
+                inScaled = false
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
             val bitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream)
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
             } ?: return@withContext null
-            val scaled = downscaleIfHuge(bitmap, 2048)
+            val scaled = downscaleIfHuge(bitmap, 4096)
             FileOutputStream(file).use { out ->
-                scaled.compress(Bitmap.CompressFormat.PNG, 95, out)
+                scaled.compress(Bitmap.CompressFormat.PNG, 100, out)
             }
             if (scaled !== bitmap) bitmap.recycle()
             scaled.recycle()

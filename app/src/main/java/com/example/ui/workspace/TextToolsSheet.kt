@@ -145,10 +145,14 @@ fun TextInspectorContent(
                 OutlinedTextField(
                     value = cfg.text,
                     onValueChange = { newText ->
-                        onUpdateLayer {
-                            it.copy(
+                        onUpdateLayer { l ->
+                            val cur = l.textConfig ?: return@onUpdateLayer l
+                            val lineCount = (newText.count { it == '\n' } + 1).coerceAtLeast(1)
+                            val minH = (lineCount * cur.fontSize * 1.5f).coerceIn(120f, 2400f)
+                            l.copy(
                                 name = newText.take(18).ifBlank { "Text" },
-                                textConfig = cfg.copy(text = newText)
+                                height = maxOf(l.height, minH),
+                                textConfig = cur.copy(text = newText)
                             )
                         }
                     },
@@ -203,8 +207,8 @@ fun TextInspectorContent(
 
             ActiveTool.TEXT_COLOR -> {
                 val textLen = cfg.text.length.coerceAtLeast(1)
-                var rangeStart by remember(layer.id) { mutableFloatStateOf(0f) }
-                var rangeEnd by remember(layer.id) { mutableFloatStateOf(textLen.toFloat()) }
+                var rangeStart by remember(layer.id, textLen) { mutableFloatStateOf(0f) }
+                var rangeEnd by remember(layer.id, textLen) { mutableFloatStateOf(textLen.toFloat()) }
                 val isPartial = rangeStart.roundToInt() > 0 || rangeEnd.roundToInt() < textLen
 
                 ColorSpecSelector(
@@ -264,18 +268,31 @@ fun TextInspectorContent(
 
             ActiveTool.TEXT_FONT -> {
                 var fontTab by remember { mutableIntStateOf(0) } // 0=Built-in, 1=My Fonts, 2=Recent
+                var scriptFilter by remember { mutableStateOf("All") }
                 val textLen = cfg.text.length.coerceAtLeast(1)
-                var rangeStart by remember(layer.id) { mutableFloatStateOf(0f) }
-                var rangeEnd by remember(layer.id) { mutableFloatStateOf(textLen.toFloat()) }
+                var rangeStart by remember(layer.id, textLen) { mutableFloatStateOf(0f) }
+                var rangeEnd by remember(layer.id, textLen) { mutableFloatStateOf(textLen.toFloat()) }
                 val isPartial = rangeStart.roundToInt() > 0 || rangeEnd.roundToInt() < textLen
 
                 fun applyFont(fontId: String) {
                     onRecordRecentFont(fontId)
                     if (isPartial) {
                         val r = TextStyleRange(rangeStart.roundToInt(), rangeEnd.roundToInt(), fontId = fontId)
-                        onUpdateLayer { it.copy(textConfig = cfg.copy(ranges = cfg.ranges + r)) }
+                        onUpdateLayer { l ->
+                            val cur = l.textConfig ?: return@onUpdateLayer l
+                            l.copy(textConfig = cur.copy(ranges = cur.ranges + r))
+                        }
                     } else {
-                        onUpdateLayer { it.copy(textConfig = cfg.copy(fontId = fontId)) }
+                        onUpdateLayer { l ->
+                            val cur = l.textConfig ?: return@onUpdateLayer l
+                            val cleanedRanges = cur.ranges.mapNotNull { r ->
+                                val cleared = r.copy(fontId = null)
+                                if (cleared.color == null && cleared.bold == null && cleared.italic == null &&
+                                    cleared.underline == null && cleared.fontId == null
+                                ) null else cleared
+                            }
+                            l.copy(textConfig = cur.copy(fontId = fontId, ranges = cleanedRanges))
+                        }
                     }
                 }
 
@@ -296,7 +313,7 @@ fun TextInspectorContent(
                         ) {
                             Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(".ttf/.otf", style = MaterialTheme.typography.labelSmall)
+                            Text(".ttf/.otf/.zip", style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
@@ -304,10 +321,26 @@ fun TextInspectorContent(
                 when (fontTab) {
                     0 -> {
                         Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf("All", "Malayalam", "Arabic", "Latin").forEach { cat ->
+                                FilterChip(
+                                    selected = scriptFilter == cat,
+                                    onClick = { scriptFilter = cat },
+                                    label = { Text(cat, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+                        val filteredFonts = remember(scriptFilter) {
+                            if (scriptFilter == "All") BuiltInContent.builtInFonts
+                            else BuiltInContent.builtInFonts.filter { it.category == scriptFilter }
+                        }
+                        Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            BuiltInContent.builtInFonts.forEach { f ->
+                            filteredFonts.forEach { f ->
                                 val selected = cfg.fontId == f.id
                                 FilterChip(
                                     selected = selected,
@@ -320,7 +353,7 @@ fun TextInspectorContent(
                     1 -> {
                         if (state.customFonts.isEmpty()) {
                             Text(
-                                "Tap '.ttf/.otf' above to import custom fonts into My Fonts.",
+                                "Tap '.ttf/.otf/.zip' above to import custom Malayalam, Arabic, or Latin fonts into My Fonts.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
@@ -370,15 +403,18 @@ fun TextInspectorContent(
                     end = rangeEnd,
                     onRangeChange = { s, e -> rangeStart = s; rangeEnd = e },
                     onClearRanges = {
-                        onUpdateLayer { it.copy(textConfig = cfg.copy(ranges = cfg.ranges.map { r -> r.copy(fontId = null) })) }
+                        onUpdateLayer { l ->
+                            val cur = l.textConfig ?: return@onUpdateLayer l
+                            l.copy(textConfig = cur.copy(ranges = cur.ranges.map { r -> r.copy(fontId = null) }))
+                        }
                     }
                 )
             }
 
             ActiveTool.TEXT_STYLE -> {
                 val textLen = cfg.text.length.coerceAtLeast(1)
-                var rangeStart by remember(layer.id) { mutableFloatStateOf(0f) }
-                var rangeEnd by remember(layer.id) { mutableFloatStateOf(textLen.toFloat()) }
+                var rangeStart by remember(layer.id, textLen) { mutableFloatStateOf(0f) }
+                var rangeEnd by remember(layer.id, textLen) { mutableFloatStateOf(textLen.toFloat()) }
                 val isPartial = rangeStart.roundToInt() > 0 || rangeEnd.roundToInt() < textLen
 
                 Row(

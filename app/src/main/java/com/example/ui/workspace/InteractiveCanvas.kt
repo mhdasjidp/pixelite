@@ -21,11 +21,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
@@ -101,7 +103,7 @@ fun InteractiveCanvasWorkspace(
     val filteredArtboardBitmap: Bitmap? = remember(state.project, state.renderVersion, hasGlobalFilters) {
         if (!hasGlobalFilters) null
         else {
-            val maxDim = 960
+            val maxDim = 2048
             val cw = state.project.canvasWidth.coerceAtLeast(1)
             val ch = state.project.canvasHeight.coerceAtLeast(1)
             val scale = min(maxDim.toFloat() / cw, maxDim.toFloat() / ch).coerceAtMost(1f)
@@ -117,6 +119,7 @@ fun InteractiveCanvasWorkspace(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
+            .clipToBounds()
             .background(PasteboardDark)
             .testTag("studio_canvas_workspace")
     ) {
@@ -456,12 +459,13 @@ fun InteractiveCanvasWorkspace(
                 size = Size(artW, artH)
             )
 
-            // 2. Render Project (Filtered bitmap if global filters active, otherwise live nativeCanvas allowing off-canvas elements!)
+            // 2. Render Project clipped strictly inside canvas artboard bounds
             if (filteredArtboardBitmap != null && !filteredArtboardBitmap.isRecycled) {
                 drawImage(
                     image = filteredArtboardBitmap.asImageBitmap(),
                     dstOffset = IntOffset(artLeft.roundToInt(), artTop.roundToInt()),
-                    dstSize = IntSize(artW.roundToInt().coerceAtLeast(1), artH.roundToInt().coerceAtLeast(1))
+                    dstSize = IntSize(artW.roundToInt().coerceAtLeast(1), artH.roundToInt().coerceAtLeast(1)),
+                    filterQuality = FilterQuality.High
                 )
             } else {
                 drawIntoCanvas { composeCanvas ->
@@ -469,15 +473,12 @@ fun InteractiveCanvasWorkspace(
                     nc.save()
                     nc.translate(artLeft, artTop)
                     nc.scale(effectiveScale, effectiveScale)
-                    // Background clipped inside artboard bounds
-                    nc.save()
+                    // Clip both background and all layers strictly inside the canvas artboard
                     nc.clipRect(0f, 0f, projW, projH)
                     renderer.renderBackground(nc, projW, projH, state.project.background, showTransparentChecker = true)
-                    nc.restore()
-                    // Layers rendered WITHOUT clipping so elements can visibly sit off-canvas on pasteboard!
                     for (layer in state.project.layers) {
                         if (layer.visible) {
-                            renderer.renderLayer(nc, layer)
+                            renderer.renderLayer(nc, layer, canvasScale = effectiveScale)
                         }
                     }
                     nc.restore()

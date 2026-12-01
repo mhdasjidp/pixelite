@@ -1,6 +1,16 @@
 package com.example.engine
 
 import android.graphics.*
+import android.graphics.text.LineBreaker
+import android.os.Build
+import android.text.Layout
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.StaticLayout
+import android.text.TextDirectionHeuristics
+import android.text.TextPaint
+import android.text.style.MetricAffectingSpan
+import android.text.style.ScaleXSpan
 import com.example.model.*
 import kotlin.math.*
 import kotlin.random.Random
@@ -30,9 +40,10 @@ class CanvasRenderer(private val cache: ResourceCache) {
         sceneCanvas.save()
         sceneCanvas.scale(sx, sy)
         renderBackground(sceneCanvas, project.canvasWidth.toFloat(), project.canvasHeight.toFloat(), project.background, showTransparentChecker)
+        val outScale = max(sx, sy).coerceAtLeast(1f)
         for (layer in project.layers) {
             if (layer.visible) {
-                renderLayer(sceneCanvas, layer)
+                renderLayer(sceneCanvas, layer, canvasScale = outScale, maxBufferDim = 3072)
             }
         }
         sceneCanvas.restore()
@@ -51,15 +62,16 @@ class CanvasRenderer(private val cache: ResourceCache) {
         val selected = project.layers.filter { it.id in layerIds && it.visible }
         if (selected.isEmpty()) return null
 
-        val fullW = project.canvasWidth.coerceIn(64, 2048)
-        val fullH = project.canvasHeight.coerceIn(64, 2048)
+        val fullW = project.canvasWidth.coerceIn(64, 3072)
+        val fullH = project.canvasHeight.coerceIn(64, 3072)
         val full = Bitmap.createBitmap(fullW, fullH, Bitmap.Config.ARGB_8888)
         val c = Canvas(full)
         val sx = fullW.toFloat() / project.canvasWidth.coerceAtLeast(1)
         val sy = fullH.toFloat() / project.canvasHeight.coerceAtLeast(1)
         c.scale(sx, sy)
+        val mergeScale = max(sx, sy).coerceAtLeast(1f)
         for (layer in selected) {
-            renderLayer(c, layer)
+            renderLayer(c, layer, canvasScale = mergeScale, maxBufferDim = 3072)
         }
 
         // Tight alpha bounding box crop
@@ -161,29 +173,17 @@ class CanvasRenderer(private val cache: ResourceCache) {
         }
     }
 
-    fun renderLayer(canvas: Canvas, layer: LayerItem) {
+    fun renderLayer(
+        canvas: Canvas,
+        layer: LayerItem,
+        canvasScale: Float = 1f,
+        maxBufferDim: Int = 2400
+    ) {
         if (!layer.visible || layer.opacity <= 0.005f) return
 
-        val baseW = layer.width.coerceIn(24f, 2400f)
-        val baseH = layer.height.coerceIn(24f, 2400f)
-        val pad = computeEffectMargin(layer)
-        val bufW = (baseW + pad * 2f).roundToInt().coerceIn(32, 2600)
-        val bufH = (baseH + pad * 2f).roundToInt().coerceIn(32, 2600)
+        val baseW = layer.width.coerceIn(24f, 4096f)
+        val baseH = layer.height.coerceIn(24f, 4096f)
 
-        // Step 1: Rasterize base content into tight offscreen buffer
-        val contentBmp = Bitmap.createBitmap(bufW, bufH, Bitmap.Config.ARGB_8888)
-        val contentCanvas = Canvas(contentBmp)
-        contentCanvas.save()
-        contentCanvas.translate(pad, pad)
-        drawBaseLayerContent(contentCanvas, layer, baseW, baseH)
-        contentCanvas.restore()
-
-        // Step 2: Apply Texture overlay (for text/shape/arrow/bezier/sticker/image)
-        if (layer.texture.enabled && !layer.texture.sourcePath.isNullOrBlank()) {
-            applyTextureOverlay(contentBmp, layer.texture, pad, baseW, baseH)
-        }
-
-        // Step 3: Apply Color Filters / Chroma Key / Pixel Eraser on raster-capable layers
         val colorFilterCfg = when (layer.type) {
             LayerType.IMAGE -> layer.imageConfig?.colorFilters
             LayerType.STICKER -> layer.stickerConfig?.colorFilters
@@ -192,25 +192,113 @@ class CanvasRenderer(private val cache: ResourceCache) {
             LayerType.ARROW -> layer.arrowConfig?.colorFilters
             else -> null
         }
-        if (colorFilterCfg != null) {
-            val cm = ShapePathBuilder.buildColorFilterMatrix(
-                colorFilterCfg.hue, colorFilterCfg.saturation,
-                colorFilterCfg.brightness, colorFilterCfg.contrast
-            )
-            if (cm != null) {
-                val filtered = Bitmap.createBitmap(bufW, bufH, Bitmap.Config.ARGB_8888)
-                val fc = Canvas(filtered)
-                val fp = Paint(Paint.ANTI_ALIAS_FLAG).apply { colorFilter = ColorMatrixColorFilter(cm) }
-                fc.drawBitmap(contentBmp, 0f, 0f, fp)
-                contentCanvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-                contentCanvas.drawBitmap(filtered, 0f, 0f, null)
-                filtered.recycle()
-            }
+        val colorMatrix = colorFilterCfg?.let {
+            ShapePathBuilder.buildColorFilterMatrix(it.hue, it.saturation, it.brightness, it.contrast)
         }
 
-        // Color tint on Image / Sticker
         val tintEnabled = (layer.type == LayerType.IMAGE && layer.imageConfig?.tintEnabled == true) ||
             (layer.type == LayerType.STICKER && layer.stickerConfig?.tintEnabled == true)
+        val chromaKeys = when (layer.type) {
+            LayerType.IMAGE -> layer.imageConfig?.chromaKeys.orEmpty()
+            LayerType.STICKER -> layer.stickerConfig?.chromaKeys.orEmpty()
+            else -> emptyList()
+        }
+        val eraserOps = when (layer.type) {
+            LayerType.IMAGE -> layer.imageConfig?.eraserOps.orEmpty()
+            LayerType.STICKER -> layer.stickerConfig?.eraserOps.orEmpty()
+            LayerType.DRAW -> layer.drawConfig?.eraserOps.orEmpty()
+            else -> emptyList()
+        }
+        val hasAlphaStroke = layer.stroke.enabled && layer.stroke.width > 0.5f &&
+            (layer.type == LayerType.IMAGE || layer.type == LayerType.STICKER || layer.type == LayerType.DRAW)
+        val hasDrawEraser = layer.type == LayerType.DRAW &&
+            layer.drawConfig?.strokes?.any { it.isEraser } == true
+
+        val needsOffscreenBuffer =
+            (layer.texture.enabled && !layer.texture.sourcePath.isNullOrBlank()) ||
+            tintEnabled ||
+            chromaKeys.isNotEmpty() ||
+            eraserOps.isNotEmpty() ||
+            (layer.mask.enabled && layer.mask.nodes.size >= 3) ||
+            hasAlphaStroke ||
+            layer.innerShadow.enabled ||
+            layer.emboss.enabled ||
+            layer.shadow.enabled ||
+            (layer.effect3d.enabled && layer.effect3d.depth > 0.5f) ||
+            layer.reflection.enabled ||
+            hasDrawEraser
+
+        // Fast Path: Draw directly onto the target canvas at full native vector / source bitmap resolution!
+        if (!needsOffscreenBuffer) {
+            canvas.save()
+            applyLayerTransforms(canvas, layer, baseW, baseH)
+            drawGroundShadow3DIfEnabled(canvas, layer, baseW, baseH)
+
+            val needsSaveLayer = layer.opacity < 0.999f || colorMatrix != null
+            val saveCount = if (needsSaveLayer) {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG).apply {
+                    alpha = (layer.opacity * 255f).roundToInt().coerceIn(0, 255)
+                    if (colorMatrix != null) colorFilter = ColorMatrixColorFilter(colorMatrix)
+                }
+                val pad = computeEffectMargin(layer)
+                canvas.saveLayer(
+                    -baseW / 2f - pad, -baseH / 2f - pad,
+                    baseW / 2f + pad, baseH / 2f + pad,
+                    p
+                )
+            } else -1
+
+            canvas.translate(-baseW / 2f, -baseH / 2f)
+            drawBaseLayerContent(canvas, layer, baseW, baseH)
+
+            if (saveCount >= 0) canvas.restoreToCount(saveCount)
+            canvas.restore()
+            return
+        }
+
+        // High-DPI Supersampled Offscreen Buffer Path for pixel-level effects
+        val pad = computeEffectMargin(layer)
+        val logicalBufW = baseW + pad * 2f
+        val logicalBufH = baseH + pad * 2f
+
+        // Supersample buffer to match actual displayed/exported pixel scale so images & vectors stay crisp
+        val effectiveLayerScale = (max(abs(layer.scaleX), abs(layer.scaleY)) * canvasScale).coerceAtLeast(1f)
+        val maxScaleAllowed = maxBufferDim.toFloat() / max(logicalBufW, logicalBufH).coerceAtLeast(1f)
+        val renderScale = min(effectiveLayerScale, maxScaleAllowed).coerceIn(0.5f, 4f)
+
+        val bufW = (logicalBufW * renderScale).roundToInt().coerceIn(32, maxBufferDim)
+        val bufH = (logicalBufH * renderScale).roundToInt().coerceIn(32, maxBufferDim)
+        val scaledPad = pad * renderScale
+        val scaledBaseW = baseW * renderScale
+        val scaledBaseH = baseH * renderScale
+
+        // Step 1: Rasterize base content at high-DPI renderScale
+        val contentBmp = Bitmap.createBitmap(bufW, bufH, Bitmap.Config.ARGB_8888)
+        val contentCanvas = Canvas(contentBmp)
+        contentCanvas.save()
+        contentCanvas.scale(renderScale, renderScale)
+        contentCanvas.translate(pad, pad)
+        drawBaseLayerContent(contentCanvas, layer, baseW, baseH)
+        contentCanvas.restore()
+
+        // Step 2: Apply Texture overlay
+        if (layer.texture.enabled && !layer.texture.sourcePath.isNullOrBlank()) {
+            applyTextureOverlay(contentBmp, layer.texture, scaledPad, scaledBaseW, scaledBaseH)
+        }
+
+        // Step 3: Apply Color Filters / Tint / Chroma Key / Pixel Eraser
+        if (colorMatrix != null) {
+            val filtered = Bitmap.createBitmap(bufW, bufH, Bitmap.Config.ARGB_8888)
+            val fc = Canvas(filtered)
+            val fp = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                colorFilter = ColorMatrixColorFilter(colorMatrix)
+            }
+            fc.drawBitmap(contentBmp, 0f, 0f, fp)
+            contentCanvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+            contentCanvas.drawBitmap(filtered, 0f, 0f, null)
+            filtered.recycle()
+        }
+
         if (tintEnabled) {
             val tintSpec = if (layer.type == LayerType.IMAGE) layer.imageConfig!!.tintFill else layer.stickerConfig!!.fill
             val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -220,60 +308,67 @@ class CanvasRenderer(private val cache: ResourceCache) {
             contentCanvas.drawRect(0f, 0f, bufW.toFloat(), bufH.toFloat(), tp)
         }
 
-        // Multi-color Chroma Key (Erase Color)
-        val chromaKeys = when (layer.type) {
-            LayerType.IMAGE -> layer.imageConfig?.chromaKeys.orEmpty()
-            LayerType.STICKER -> layer.stickerConfig?.chromaKeys.orEmpty()
-            else -> emptyList()
-        }
         if (chromaKeys.isNotEmpty()) {
             applyChromaKeys(contentBmp, chromaKeys)
         }
 
-        // Pixel Eraser / Restore operations
-        val eraserOps = when (layer.type) {
-            LayerType.IMAGE -> layer.imageConfig?.eraserOps.orEmpty()
-            LayerType.STICKER -> layer.stickerConfig?.eraserOps.orEmpty()
-            LayerType.DRAW -> layer.drawConfig?.eraserOps.orEmpty()
-            else -> emptyList()
-        }
         if (eraserOps.isNotEmpty()) {
-            applyEraserOps(contentBmp, eraserOps, pad, baseW, baseH)
+            applyEraserOps(contentBmp, eraserOps, scaledPad, scaledBaseW, scaledBaseH, renderScale)
         }
 
-        // Bezier Mask (In / Out)
         if (layer.mask.enabled && layer.mask.nodes.size >= 3) {
-            applyBezierMask(contentBmp, layer.mask, pad, baseW, baseH)
+            applyBezierMask(contentBmp, layer.mask, scaledPad, scaledBaseW, scaledBaseH)
         }
 
-        // Alpha Stroke for raster objects (Images/Stickers/Draw) when stroke enabled
-        if (layer.stroke.enabled && layer.stroke.width > 0.5f &&
-            (layer.type == LayerType.IMAGE || layer.type == LayerType.STICKER || layer.type == LayerType.DRAW)
-        ) {
-            applyAlphaStroke(contentBmp, layer.stroke, bufW, bufH)
+        if (hasAlphaStroke) {
+            applyAlphaStroke(contentBmp, layer.stroke, bufW, bufH, renderScale)
         }
 
-        // Inner Shadow
         if (layer.innerShadow.enabled) {
-            applyInnerShadow(contentBmp, layer.innerShadow, bufW, bufH)
+            applyInnerShadow(contentBmp, layer.innerShadow, bufW, bufH, renderScale)
         }
 
-        // Emboss directional bevel lighting
         if (layer.emboss.enabled) {
-            applyEmbossBevel(contentBmp, layer.emboss, bufW, bufH)
+            applyEmbossBevel(contentBmp, layer.emboss, bufW, bufH, renderScale)
         }
 
-        // Step 4: Composite Shadow3D, Reflection, 3D Extrusion, Outer Shadow, and final Layer onto canvas
+        // Step 4: Composite Shadow3D, Reflection, 3D Extrusion, Outer Shadow, and crisp supersampled Layer
         canvas.save()
-        canvas.translate(layer.x, layer.y)
+        applyLayerTransforms(canvas, layer, baseW, baseH)
+        drawGroundShadow3DIfEnabled(canvas, layer, baseW, baseH)
 
-        // Apply 2D rotation & scale & flip
+        val drawLeft = -logicalBufW / 2f
+        val drawTop = -logicalBufH / 2f
+        val dstRect = RectF(drawLeft, drawTop, drawLeft + logicalBufW, drawTop + logicalBufH)
+
+        if (layer.reflection.enabled) {
+            drawReflection(canvas, contentBmp, dstRect, baseH, scaledPad, scaledBaseH, layer.reflection.verticalOffset, layer.opacity)
+        }
+
+        if (layer.shadow.enabled) {
+            drawOuterShadow(canvas, contentBmp, dstRect, layer.shadow, layer.opacity)
+        }
+
+        val layerPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG).apply {
+            alpha = (layer.opacity * 255f).roundToInt().coerceIn(0, 255)
+        }
+
+        if (layer.effect3d.enabled && layer.effect3d.depth > 0.5f) {
+            draw3DExtrusion(canvas, contentBmp, dstRect, layer.effect3d, layer.opacity)
+        }
+
+        canvas.drawBitmap(contentBmp, null, dstRect, layerPaint)
+        canvas.restore()
+        contentBmp.recycle()
+    }
+
+    private fun applyLayerTransforms(canvas: Canvas, layer: LayerItem, baseW: Float, baseH: Float) {
+        canvas.translate(layer.x, layer.y)
         canvas.rotate(layer.rotation)
         val sx = layer.scaleX * if (layer.flipH) -1f else 1f
         val sy = layer.scaleY * if (layer.flipV) -1f else 1f
         canvas.scale(sx, sy)
 
-        // Apply 3D Rotate X / Y (and Effect3D X/Y/Z if active)
         val rx = layer.rot3dX + if (layer.effect3d.enabled) layer.effect3d.rotX else 0f
         val ry = layer.rot3dY + if (layer.effect3d.enabled) layer.effect3d.rotY else 0f
         val rz = if (layer.effect3d.enabled) layer.effect3d.rotZ else 0f
@@ -289,7 +384,6 @@ class CanvasRenderer(private val cache: ResourceCache) {
             canvas.concat(camMatrix)
         }
 
-        // Apply 4-Corner Perspective Warp
         if (layer.perspective.enabled) {
             val p = layer.perspective
             val hw = baseW / 2f
@@ -306,57 +400,30 @@ class CanvasRenderer(private val cache: ResourceCache) {
                 canvas.concat(poly)
             }
         }
+    }
 
-        val drawLeft = -bufW / 2f
-        val drawTop = -bufH / 2f
-
-        // 3D Ground Shadow
-        if (layer.shadow3d.enabled) {
-            val s3 = layer.shadow3d
-            val sp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = ShapePathBuilder.multiplyAlpha(s3.color, s3.opacity * layer.opacity)
-                if (s3.blur > 0.5f) {
-                    maskFilter = BlurMaskFilter(s3.blur.coerceIn(1f, 80f), BlurMaskFilter.Blur.NORMAL)
-                }
+    private fun drawGroundShadow3DIfEnabled(canvas: Canvas, layer: LayerItem, baseW: Float, baseH: Float) {
+        if (!layer.shadow3d.enabled) return
+        val s3 = layer.shadow3d
+        val sp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ShapePathBuilder.multiplyAlpha(s3.color, s3.opacity * layer.opacity)
+            if (s3.blur > 0.5f) {
+                maskFilter = BlurMaskFilter(s3.blur.coerceIn(1f, 80f), BlurMaskFilter.Blur.NORMAL)
             }
-            val ew = (baseW * 0.45f * s3.expand).coerceAtLeast(16f)
-            val eh = (baseH * 0.14f * s3.expand).coerceAtLeast(8f)
-            val cy = baseH / 2f + eh * 0.8f
-            canvas.drawOval(RectF(-ew, cy - eh, ew, cy + eh), sp)
         }
-
-        // Reflection (below main object)
-        if (layer.reflection.enabled) {
-            drawReflection(canvas, contentBmp, drawLeft, drawTop, baseH, pad, layer.reflection.verticalOffset, layer.opacity)
-        }
-
-        // Outer Shadow / Outer Glow
-        if (layer.shadow.enabled) {
-            drawOuterShadow(canvas, contentBmp, drawLeft, drawTop, layer.shadow, layer.opacity)
-        }
-
-        val layerPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-            alpha = (layer.opacity * 255f).roundToInt().coerceIn(0, 255)
-        }
-
-        // 3D Extrusion (Perspective or Oblique)
-        if (layer.effect3d.enabled && layer.effect3d.depth > 0.5f) {
-            draw3DExtrusion(canvas, contentBmp, drawLeft, drawTop, layer.effect3d, layer.opacity)
-        }
-
-        // Foreground Crisp Buffer
-        canvas.drawBitmap(contentBmp, drawLeft, drawTop, layerPaint)
-        canvas.restore()
-        contentBmp.recycle()
+        val ew = (baseW * 0.45f * s3.expand).coerceAtLeast(16f)
+        val eh = (baseH * 0.14f * s3.expand).coerceAtLeast(8f)
+        val cy = baseH / 2f + eh * 0.8f
+        canvas.drawOval(RectF(-ew, cy - eh, ew, cy + eh), sp)
     }
 
     private fun computeEffectMargin(layer: LayerItem): Float {
-        var m = 24f
+        var m = if (layer.type == LayerType.TEXT) 36f else 24f
         if (layer.stroke.enabled) m += layer.stroke.width + 8f
         if (layer.shadow.enabled) m += layer.shadow.blurRadius + max(abs(layer.shadow.offsetX), abs(layer.shadow.offsetY))
         if (layer.emboss.enabled) m += layer.emboss.bevel * 2f
         if (layer.effect3d.enabled) m += layer.effect3d.depth * 1.5f
-        return m.coerceIn(20f, 160f)
+        return m.coerceIn(20f, 180f)
     }
 
     private fun drawBaseLayerContent(canvas: Canvas, layer: LayerItem, w: Float, h: Float) {
@@ -514,6 +581,29 @@ class CanvasRenderer(private val cache: ResourceCache) {
         return path
     }
 
+    private class TextRunStyleSpan(
+        private val typeface: Typeface?,
+        private val fakeBold: Boolean?,
+        private val skewX: Float?,
+        private val underline: Boolean?,
+        private val overrideColor: Int?
+    ) : MetricAffectingSpan() {
+        override fun updateMeasureState(tp: TextPaint) {
+            typeface?.let { tp.typeface = it }
+            fakeBold?.let { tp.isFakeBoldText = it }
+            skewX?.let { tp.textSkewX = it }
+            underline?.let { tp.isUnderlineText = it }
+        }
+
+        override fun updateDrawState(tp: TextPaint) {
+            updateMeasureState(tp)
+            if (overrideColor != null) {
+                tp.shader = null
+                tp.color = overrideColor
+            }
+        }
+    }
+
     private fun drawTextLayer(
         canvas: Canvas,
         cfg: TextLayerConfig,
@@ -544,90 +634,114 @@ class CanvasRenderer(private val cache: ResourceCache) {
             return
         }
 
-        // Standard / Multi-line / Character-Range Text Rendering
-        val basePaint = createCharPaint(cfg, -1, w, h, isStroke = false)
-        val fm = basePaint.fontMetrics
-        val lineHeight = (fm.descent - fm.ascent) + cfg.lineSpacing
-
-        // Word-wrap into lines keeping global character index!
-        data class CharCell(val ch: Char, val globalIndex: Int, val width: Float)
-        val wrappedLines = mutableListOf<List<CharCell>>()
-        var globalIdx = 0
-        val paragraphs = text.split("\n")
-        for ((pIdx, para) in paragraphs.withIndex()) {
-            val currentLine = mutableListOf<CharCell>()
-            var lineW = 0f
-            val words = para.split(" ")
-            for ((wIdx, word) in words.withIndex()) {
-                val wordCells = mutableListOf<CharCell>()
-                var wordW = 0f
-                for (ch in word) {
-                    val cp = createCharPaint(cfg, globalIdx, w, h, isStroke = false)
-                    val cw = cp.measureText(ch.toString()) + cfg.letterSpacing
-                    wordCells.add(CharCell(ch, globalIdx, cw))
-                    wordW += cw
-                    globalIdx++
-                }
-                val spaceW = basePaint.measureText(" ") + cfg.letterSpacing + cfg.wordSpacing
-                val needsSpace = wIdx > 0
-                if (currentLine.isNotEmpty() && lineW + (if (needsSpace) spaceW else 0f) + wordW > innerW) {
-                    wrappedLines.add(currentLine.toList())
-                    currentLine.clear()
-                    lineW = 0f
-                } else if (needsSpace && currentLine.isNotEmpty()) {
-                    currentLine.add(CharCell(' ', globalIdx - word.length - 1, spaceW))
-                    lineW += spaceW
-                }
-                currentLine.addAll(wordCells)
-                lineW += wordW
-                if (wIdx < words.lastIndex) globalIdx++ // account for space
-            }
-            wrappedLines.add(currentLine.toList())
-            if (pIdx < paragraphs.lastIndex) globalIdx++ // account for newline
+        // Native HarfBuzz + ICU BiDi StaticLayout rendering:
+        // Properly shapes Arabic (RTL, cursive joining, ligatures, tashkeel),
+        // Malayalam & Indic scripts (conjuncts, chillu, reordered matras),
+        // emoji, kerning, and custom .ttf/.otf fonts without reversing or breaking glyphs.
+        val layoutWidth = innerW.roundToInt().coerceAtLeast(24)
+        val isRtl = TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(text, 0, text.length)
+        val layoutAlign = when (cfg.align) {
+            TextAlignMode.CENTER -> Layout.Alignment.ALIGN_CENTER
+            TextAlignMode.LEFT -> if (isRtl) Layout.Alignment.ALIGN_OPPOSITE else Layout.Alignment.ALIGN_NORMAL
+            TextAlignMode.RIGHT -> if (isRtl) Layout.Alignment.ALIGN_NORMAL else Layout.Alignment.ALIGN_OPPOSITE
+            TextAlignMode.JUSTIFY -> Layout.Alignment.ALIGN_NORMAL
         }
 
-        val totalTextH = wrappedLines.size * lineHeight
-        val startY = (h - totalTextH) / 2f - fm.ascent
+        val fillPaint = createBaseTextPaint(cfg, innerW, h, isStroke = false)
+        val fillSpannable = buildStyledSpannable(text, cfg, fillPaint, isStroke = false)
+        val fillLayout = buildStaticLayout(fillSpannable, fillPaint, layoutWidth, layoutAlign, cfg)
 
-        for ((lineIdx, line) in wrappedLines.withIndex()) {
-            val baselineY = startY + lineIdx * lineHeight
-            val rawLineW = line.sumOf { it.width.toDouble() }.toFloat()
-            val spaceIndices = line.indices.filter { line[it].ch == ' ' }
-            val extraJustifySpace = if (cfg.align == TextAlignMode.JUSTIFY &&
-                lineIdx < wrappedLines.lastIndex &&
-                spaceIndices.isNotEmpty() &&
-                rawLineW < innerW
-            ) {
-                (innerW - rawLineW) / spaceIndices.size
-            } else 0f
+        // Fit gradient shader neatly to the actual shaped text block
+        val totalTextH = fillLayout.height.toFloat().coerceAtLeast(cfg.fontSize)
+        ShapePathBuilder.applyColorSpec(fillPaint, cfg.fill, innerW, totalTextH)
 
-            var cursorX = when (cfg.align) {
-                TextAlignMode.LEFT, TextAlignMode.JUSTIFY -> cfg.padLeft
-                TextAlignMode.CENTER -> cfg.padLeft + (innerW - rawLineW) / 2f
-                TextAlignMode.RIGHT -> cfg.padLeft + (innerW - rawLineW)
-            }
+        val topY = (h - fillLayout.height.toFloat()) / 2f
+        canvas.save()
+        canvas.translate(cfg.padLeft, topY)
 
-            // First pass: Stroke behind fill
-            if (stroke.enabled && stroke.width > 0.5f) {
-                var sxCursor = cursorX
-                for (cell in line) {
-                    if (cell.ch != ' ') {
-                        val sp = createCharPaint(cfg, cell.globalIndex, w, h, isStroke = true, strokeCfg = stroke)
-                        canvas.drawText(cell.ch.toString(), sxCursor, baselineY, sp)
-                    }
-                    sxCursor += cell.width + if (cell.ch == ' ') extraJustifySpace else 0f
-                }
-            }
+        // First pass: Stroke behind fill
+        if (stroke.enabled && stroke.width > 0.5f) {
+            val strokePaint = createBaseTextPaint(cfg, innerW, totalTextH, isStroke = true, strokeCfg = stroke)
+            val strokeSpannable = buildStyledSpannable(text, cfg, strokePaint, isStroke = true)
+            val strokeLayout = buildStaticLayout(strokeSpannable, strokePaint, layoutWidth, layoutAlign, cfg)
+            strokeLayout.draw(canvas)
+        }
 
-            // Second pass: Fill
-            for (cell in line) {
-                if (cell.ch != ' ') {
-                    val fp = createCharPaint(cfg, cell.globalIndex, w, h, isStroke = false)
-                    canvas.drawText(cell.ch.toString(), cursorX, baselineY, fp)
-                }
-                cursorX += cell.width + if (cell.ch == ' ') extraJustifySpace else 0f
+        // Second pass: Fill on top
+        fillLayout.draw(canvas)
+        canvas.restore()
+    }
+
+    private fun buildStaticLayout(
+        source: CharSequence,
+        paint: TextPaint,
+        width: Int,
+        align: Layout.Alignment,
+        cfg: TextLayerConfig
+    ): StaticLayout {
+        val builder = StaticLayout.Builder.obtain(source, 0, source.length, paint, width)
+            .setAlignment(align)
+            .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_LTR)
+            .setLineSpacing(cfg.lineSpacing, 1.0f)
+            .setIncludePad(true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && cfg.align == TextAlignMode.JUSTIFY) {
+            builder.setJustificationMode(LineBreaker.JUSTIFICATION_MODE_INTER_WORD)
+        }
+        return builder.build()
+    }
+
+    private fun buildStyledSpannable(
+        text: String,
+        cfg: TextLayerConfig,
+        basePaint: TextPaint,
+        isStroke: Boolean
+    ): SpannableStringBuilder {
+        val sb = SpannableStringBuilder(text)
+        val len = text.length
+
+        // Apply per-range font / style / color overrides while preserving contiguous HarfBuzz shaping
+        if (cfg.ranges.isNotEmpty() && len > 0) {
+            for (r in cfg.ranges) {
+                val s = r.start.coerceIn(0, len)
+                val e = r.end.coerceIn(s, len)
+                if (s >= e) continue
+
+                val hasFontOrStyle = r.fontId != null || r.bold != null || r.italic != null || r.underline != null
+                val colorOverride = if (isStroke) null else r.color
+                if (!hasFontOrStyle && colorOverride == null) continue
+
+                val effFontId = r.fontId ?: cfg.fontId
+                val effBold = r.bold ?: cfg.bold
+                val effItalic = r.italic ?: cfg.italic
+                val effUnderline = r.underline ?: cfg.underline
+                val tf = if (hasFontOrStyle) cache.getBaseTypeface(effFontId) else null
+
+                sb.setSpan(
+                    TextRunStyleSpan(
+                        typeface = tf,
+                        fakeBold = if (hasFontOrStyle && tf != null) (effBold && !tf.isBold) else null,
+                        skewX = if (hasFontOrStyle && tf != null) (if (effItalic && !tf.isItalic) -0.22f else 0f) else null,
+                        underline = if (r.underline != null) effUnderline else null,
+                        overrideColor = colorOverride
+                    ),
+                    s,
+                    e,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
             }
         }
+
+        // Pre-API-29 fallback for word spacing on space separators only (never breaks Arabic/Malayalam letters)
+        if (abs(cfg.wordSpacing) > 0.5f && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            val spaceW = basePaint.measureText(" ").coerceAtLeast(1f)
+            val scale = ((spaceW + cfg.wordSpacing) / spaceW).coerceIn(0.25f, 6f)
+            for (i in 0 until len) {
+                if (text[i] == ' ') {
+                    sb.setSpan(ScaleXSpan(scale), i, i + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            }
+        }
+        return sb
     }
 
     private fun drawCurvedText(
@@ -638,9 +752,8 @@ class CanvasRenderer(private val cache: ResourceCache) {
         h: Float
     ) {
         val cleanText = cfg.text.replace("\n", " ")
-        val fillPaint = createCharPaint(cfg, -1, w, h, isStroke = false).apply {
+        val fillPaint = createBaseTextPaint(cfg, w, h, isStroke = false).apply {
             textAlign = Paint.Align.CENTER
-            letterSpacing = cfg.letterSpacing / cfg.fontSize.coerceAtLeast(12f)
         }
         val textW = fillPaint.measureText(cleanText).coerceAtLeast(40f)
         val fraction = (cfg.curve / 100f).coerceIn(-1f, 1f)
@@ -663,58 +776,43 @@ class CanvasRenderer(private val cache: ResourceCache) {
         }
 
         if (stroke.enabled && stroke.width > 0.5f) {
-            val sp = createCharPaint(cfg, -1, w, h, isStroke = true, strokeCfg = stroke).apply {
+            val sp = createBaseTextPaint(cfg, w, h, isStroke = true, strokeCfg = stroke).apply {
                 textAlign = Paint.Align.CENTER
-                letterSpacing = cfg.letterSpacing / cfg.fontSize.coerceAtLeast(12f)
             }
             canvas.drawTextOnPath(cleanText, path, 0f, 0f, sp)
         }
         canvas.drawTextOnPath(cleanText, path, 0f, 0f, fillPaint)
     }
 
-    private fun createCharPaint(
+    private fun createBaseTextPaint(
         cfg: TextLayerConfig,
-        charIndex: Int,
         w: Float,
         h: Float,
         isStroke: Boolean,
         strokeCfg: StrokeConfig? = null
-    ): Paint {
-        var bold = cfg.bold
-        var italic = cfg.italic
-        var underline = cfg.underline
-        var fontId = cfg.fontId
-        var overrideColor: Int? = null
-
-        if (charIndex >= 0 && cfg.ranges.isNotEmpty()) {
-            for (r in cfg.ranges) {
-                if (charIndex in r.start until r.end) {
-                    r.bold?.let { bold = it }
-                    r.italic?.let { italic = it }
-                    r.underline?.let { underline = it }
-                    r.fontId?.let { fontId = it }
-                    r.color?.let { overrideColor = it }
-                }
+    ): TextPaint {
+        val p = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.DEV_KERN_TEXT_FLAG).apply {
+            textSize = cfg.fontSize.coerceIn(10f, 420f)
+            isUnderlineText = cfg.underline
+            // Only apply letterSpacing when non-zero; non-zero tracking breaks Arabic cursive joining
+            if (abs(cfg.letterSpacing) > 0.05f) {
+                letterSpacing = cfg.letterSpacing / cfg.fontSize.coerceAtLeast(12f)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && abs(cfg.wordSpacing) > 0.05f) {
+                wordSpacing = cfg.wordSpacing
             }
         }
+        cache.applyFontToPaint(p, cfg.fontId, cfg.bold, cfg.italic)
 
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = cfg.fontSize.coerceIn(10f, 420f)
-            typeface = cache.getTypeface(fontId, bold, italic)
-            isUnderlineText = underline
-        }
         if (isStroke && strokeCfg != null) {
             p.style = Paint.Style.STROKE
             p.strokeWidth = strokeCfg.width
             p.strokeJoin = Paint.Join.ROUND
+            p.strokeCap = Paint.Cap.ROUND
             ShapePathBuilder.applyColorSpec(p, strokeCfg.fill, w, h, strokeCfg.opacity)
         } else {
             p.style = Paint.Style.FILL
-            if (overrideColor != null) {
-                p.color = overrideColor!!
-            } else {
-                ShapePathBuilder.applyColorSpec(p, cfg.fill, w, h)
-            }
+            ShapePathBuilder.applyColorSpec(p, cfg.fill, w, h)
         }
         return p
     }
@@ -734,7 +832,7 @@ class CanvasRenderer(private val cache: ResourceCache) {
         if (crop.rotationQuarter % 360 != 0) {
             canvas.rotate(crop.rotationQuarter.toFloat(), w / 2f, h / 2f)
         }
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
         canvas.drawBitmap(src, srcRect, RectF(0f, 0f, w, h), paint)
         canvas.restore()
     }
@@ -758,7 +856,7 @@ class CanvasRenderer(private val cache: ResourceCache) {
             val off = (sh - newH) / 2
             Rect(sx, sy + off, ex, sy + off + newH)
         }
-        canvas.drawBitmap(src, finalSrc, dst, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        canvas.drawBitmap(src, finalSrc, dst, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG))
     }
 
     private fun applyTextureOverlay(target: Bitmap, tex: TextureConfig, pad: Float, w: Float, h: Float) {
@@ -816,7 +914,7 @@ class CanvasRenderer(private val cache: ResourceCache) {
         bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
     }
 
-    private fun applyEraserOps(target: Bitmap, ops: List<EraserStrokeOp>, pad: Float, w: Float, h: Float) {
+    private fun applyEraserOps(target: Bitmap, ops: List<EraserStrokeOp>, pad: Float, w: Float, h: Float, renderScale: Float = 1f) {
         val original = target.copy(Bitmap.Config.ARGB_8888, false)
         val maskBmp = Bitmap.createBitmap(target.width, target.height, Bitmap.Config.ARGB_8888)
         val mc = Canvas(maskBmp)
@@ -834,7 +932,7 @@ class CanvasRenderer(private val cache: ResourceCache) {
             p.strokeCap = Paint.Cap.ROUND
             p.strokeJoin = Paint.Join.ROUND
             if (op.blurEdge > 0.5f) {
-                p.maskFilter = BlurMaskFilter(op.blurEdge.coerceIn(1f, 35f), BlurMaskFilter.Blur.NORMAL)
+                p.maskFilter = BlurMaskFilter((op.blurEdge * renderScale).coerceIn(1f, 60f), BlurMaskFilter.Blur.NORMAL)
             }
             when (op.type) {
                 EraserOpType.BRUSH_ERASE, EraserOpType.BRUSH_RESTORE -> {
@@ -845,7 +943,7 @@ class CanvasRenderer(private val cache: ResourceCache) {
                         path.lineTo(pad + op.points[i].x * w, pad + op.points[i].y * h)
                     }
                     p.style = Paint.Style.STROKE
-                    p.strokeWidth = (op.brushSize * maxDim).coerceIn(4f, 220f)
+                    p.strokeWidth = (op.brushSize * maxDim).coerceIn(4f, 440f)
                     if (op.type == EraserOpType.BRUSH_ERASE) {
                         p.xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
                     } else {
@@ -928,12 +1026,12 @@ class CanvasRenderer(private val cache: ResourceCache) {
         maskBmp.recycle()
     }
 
-    private fun applyAlphaStroke(target: Bitmap, stroke: StrokeConfig, w: Int, h: Int) {
+    private fun applyAlphaStroke(target: Bitmap, stroke: StrokeConfig, w: Int, h: Int, renderScale: Float = 1f) {
         val alphaBmp = target.extractAlpha()
         val halo = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val hc = Canvas(halo)
-        val r = stroke.width.coerceIn(1f, 32f)
-        val steps = 12
+        val r = (stroke.width * renderScale).coerceIn(1f, 72f)
+        val steps = 16
         val drawP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
         for (i in 0 until steps) {
             val angle = i * (2.0 * PI / steps)
@@ -958,18 +1056,18 @@ class CanvasRenderer(private val cache: ResourceCache) {
         composed.recycle()
     }
 
-    private fun applyInnerShadow(target: Bitmap, cfg: InnerShadowConfig, w: Int, h: Int) {
+    private fun applyInnerShadow(target: Bitmap, cfg: InnerShadowConfig, w: Int, h: Int, renderScale: Float = 1f) {
         val inverted = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val ic = Canvas(inverted)
         ic.drawColor(cfg.color)
         val cutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
         }
-        ic.drawBitmap(target, cfg.offsetX, cfg.offsetY, cutPaint)
+        ic.drawBitmap(target, cfg.offsetX * renderScale, cfg.offsetY * renderScale, cutPaint)
 
         val blurPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             if (cfg.blurRadius > 0.5f) {
-                maskFilter = BlurMaskFilter(cfg.blurRadius.coerceIn(1f, 45f), BlurMaskFilter.Blur.NORMAL)
+                maskFilter = BlurMaskFilter((cfg.blurRadius * renderScale).coerceIn(1f, 80f), BlurMaskFilter.Blur.NORMAL)
             }
             xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
         }
@@ -978,11 +1076,11 @@ class CanvasRenderer(private val cache: ResourceCache) {
         inverted.recycle()
     }
 
-    private fun applyEmbossBevel(target: Bitmap, cfg: EmbossConfig, w: Int, h: Int) {
+    private fun applyEmbossBevel(target: Bitmap, cfg: EmbossConfig, w: Int, h: Int, renderScale: Float = 1f) {
         val alpha = target.extractAlpha()
         val rad = Math.toRadians(cfg.lightAngle.toDouble())
-        val dx = (cos(rad) * cfg.bevel.coerceIn(1f, 20f)).toFloat()
-        val dy = (sin(rad) * cfg.bevel.coerceIn(1f, 20f)).toFloat()
+        val dx = (cos(rad) * cfg.bevel.coerceIn(1f, 20f) * renderScale).toFloat()
+        val dy = (sin(rad) * cfg.bevel.coerceIn(1f, 20f) * renderScale).toFloat()
 
         val highlight = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val hc = Canvas(highlight)
@@ -1005,7 +1103,7 @@ class CanvasRenderer(private val cache: ResourceCache) {
         val tc = Canvas(target)
         val overlayP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
-            maskFilter = BlurMaskFilter((cfg.bevel * 0.55f).coerceIn(1f, 16f), BlurMaskFilter.Blur.NORMAL)
+            maskFilter = BlurMaskFilter((cfg.bevel * 0.55f * renderScale).coerceIn(1f, 32f), BlurMaskFilter.Blur.NORMAL)
         }
         tc.drawBitmap(highlight, 0f, 0f, overlayP)
         tc.drawBitmap(shade, 0f, 0f, overlayP)
@@ -1018,13 +1116,12 @@ class CanvasRenderer(private val cache: ResourceCache) {
     private fun drawOuterShadow(
         canvas: Canvas,
         content: Bitmap,
-        left: Float,
-        top: Float,
+        dstRect: RectF,
         cfg: ShadowConfig,
         layerOpacity: Float
     ) {
         val alpha = content.extractAlpha()
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
             color = ShapePathBuilder.multiplyAlpha(cfg.color, cfg.opacity * layerOpacity)
             if (cfg.blurRadius > 0.5f) {
                 maskFilter = BlurMaskFilter(
@@ -1035,10 +1132,10 @@ class CanvasRenderer(private val cache: ResourceCache) {
         }
         val ox = if (cfg.outerGlow) 0f else cfg.offsetX
         val oy = if (cfg.outerGlow) 0f else cfg.offsetY
-        canvas.drawBitmap(alpha, left + ox, top + oy, p)
+        val shifted = RectF(dstRect).apply { offset(ox, oy) }
+        canvas.drawBitmap(alpha, null, shifted, p)
         if (cfg.outerGlow) {
-            // Double pass for vivid neon outer glow
-            canvas.drawBitmap(alpha, left, top, p)
+            canvas.drawBitmap(alpha, null, dstRect, p)
         }
         alpha.recycle()
     }
@@ -1046,8 +1143,7 @@ class CanvasRenderer(private val cache: ResourceCache) {
     private fun draw3DExtrusion(
         canvas: Canvas,
         content: Bitmap,
-        left: Float,
-        top: Float,
+        dstRect: RectF,
         cfg: Effect3DConfig,
         layerOpacity: Float
     ) {
@@ -1079,7 +1175,7 @@ class CanvasRenderer(private val cache: ResourceCache) {
             ((cos(lRad) + sin(lRad)) * 0.12 * cfg.lightIntensity).toFloat()
         } else 0f
 
-        val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
         for (i in steps downTo 1) {
             val t = i.toFloat() / steps.toFloat()
             val darkenMult = (1f - cfg.darken * (0.35f + 0.65f * t) + lightBias).coerceIn(0.12f, 1.15f)
@@ -1097,12 +1193,11 @@ class CanvasRenderer(private val cache: ResourceCache) {
             if (cfg.isOblique) {
                 canvas.translate(stepDx * i, stepDy * i)
             } else {
-                // Perspective radial extrusion shrinking toward vanishing point
                 val sc = 1f - i * 0.0055f
                 canvas.scale(sc, sc)
                 canvas.translate(0f, i * 0.7f)
             }
-            canvas.drawBitmap(sliceBmp, left, top, p)
+            canvas.drawBitmap(sliceBmp, null, dstRect, p)
             canvas.restore()
         }
         if (sliceBmp !== content) sliceBmp.recycle()
@@ -1111,10 +1206,10 @@ class CanvasRenderer(private val cache: ResourceCache) {
     private fun drawReflection(
         canvas: Canvas,
         content: Bitmap,
-        left: Float,
-        top: Float,
-        baseH: Float,
-        pad: Float,
+        dstRect: RectF,
+        logicalBaseH: Float,
+        scaledPad: Float,
+        scaledBaseH: Float,
         verticalOffset: Float,
         layerOpacity: Float
     ) {
@@ -1128,7 +1223,7 @@ class CanvasRenderer(private val cache: ResourceCache) {
 
         val fadePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
-                0f, pad, 0f, pad + baseH * 0.78f,
+                0f, scaledPad, 0f, scaledPad + scaledBaseH * 0.78f,
                 Color.argb((140 * layerOpacity).roundToInt().coerceIn(0, 255), 255, 255, 255),
                 Color.TRANSPARENT,
                 Shader.TileMode.CLAMP
@@ -1137,7 +1232,8 @@ class CanvasRenderer(private val cache: ResourceCache) {
         }
         rc.drawRect(0f, 0f, refl.width.toFloat(), refl.height.toFloat(), fadePaint)
 
-        canvas.drawBitmap(refl, left, top + baseH + verticalOffset, null)
+        val reflDst = RectF(dstRect).apply { offset(0f, logicalBaseH + verticalOffset) }
+        canvas.drawBitmap(refl, null, reflDst, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
         refl.recycle()
     }
 

@@ -2,46 +2,105 @@ package com.example.engine
 
 import android.content.Context
 import android.graphics.*
+import android.os.Build
 import android.util.LruCache
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
 import com.example.data.BuiltInContent
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 class ResourceCache(private val context: Context) {
 
-    private val typefaceCache = mutableMapOf<String, Typeface>()
-    private val customFontPaths = mutableMapOf<String, String>()
+    private val typefaceCache = ConcurrentHashMap<String, Typeface>()
+    private val customFontPaths = ConcurrentHashMap<String, String>()
 
-    private val bitmapCache = object : LruCache<String, Bitmap>(32 * 1024 * 1024) {
+    private val maxCacheBytes = minOf(
+        96 * 1024 * 1024,
+        (Runtime.getRuntime().maxMemory() / 4L).toInt().coerceAtLeast(32 * 1024 * 1024)
+    )
+
+    private val bitmapCache = object : LruCache<String, Bitmap>(maxCacheBytes) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    }
+
+    private fun highQualityDecodeOptions(): BitmapFactory.Options = BitmapFactory.Options().apply {
+        inScaled = false
+        inPreferredConfig = Bitmap.Config.ARGB_8888
     }
 
     fun registerCustomFonts(fonts: Map<String, String>) {
         customFontPaths.clear()
         customFontPaths.putAll(fonts)
+        // Clear cached typefaces so newly registered or updated custom fonts load immediately
+        typefaceCache.clear()
+    }
+
+    fun registerCustomFont(fontId: String, filePath: String) {
+        customFontPaths[fontId] = filePath
+        typefaceCache.remove(fontId)
+    }
+
+    fun getBaseTypeface(fontId: String): Typeface {
+        typefaceCache[fontId]?.let { return it }
+
+        val customPath = customFontPaths[fontId]
+        if (customPath != null) {
+            val loaded = loadTypefaceFromFile(File(customPath))
+            if (loaded != null) {
+                typefaceCache[fontId] = loaded
+                return loaded
+            }
+        }
+
+        // Direct file path fallback if fontId itself is a valid file path
+        if (fontId.contains("/")) {
+            val loaded = loadTypefaceFromFile(File(fontId))
+            if (loaded != null) {
+                typefaceCache[fontId] = loaded
+                return loaded
+            }
+        }
+
+        // Built-in bundled resource fonts
+        val builtIn = BuiltInContent.builtInFonts.firstOrNull { it.id == fontId }
+        if (builtIn != null) {
+            val loaded = runCatching { ResourcesCompat.getFont(context, builtIn.resId) }.getOrNull()
+            if (loaded != null) {
+                typefaceCache[fontId] = loaded
+                return loaded
+            }
+        }
+
+        // Do NOT cache fallback for custom_* IDs in case Room Flow hasn't finished registering yet
+        return Typeface.SANS_SERIF
+    }
+
+    /**
+     * Applies the exact custom/built-in Typeface directly to Paint without calling
+     * Typeface.create(base, BOLD/ITALIC), which on Android can drop single-weight custom
+     * Malayalam/Arabic TTF/OTF files and fall back to system Noto Bold.
+     */
+    fun applyFontToPaint(paint: Paint, fontId: String, bold: Boolean = false, italic: Boolean = false) {
+        val tf = getBaseTypeface(fontId)
+        paint.typeface = tf
+        paint.isFakeBoldText = bold && !tf.isBold
+        paint.textSkewX = if (italic && !tf.isItalic) -0.22f else 0f
     }
 
     fun getTypeface(fontId: String, bold: Boolean = false, italic: Boolean = false): Typeface {
-        val style = when {
-            bold && italic -> Typeface.BOLD_ITALIC
-            bold -> Typeface.BOLD
-            italic -> Typeface.ITALIC
-            else -> Typeface.NORMAL
-        }
-        val key = "$fontId:$style"
-        typefaceCache[key]?.let { return it }
+        return getBaseTypeface(fontId)
+    }
 
-        val base: Typeface = customFontPaths[fontId]?.let { path ->
-            val f = File(path)
-            if (f.exists()) runCatching { Typeface.createFromFile(f) }.getOrNull() else null
-        } ?: BuiltInContent.builtInFonts.firstOrNull { it.id == fontId }?.let { builtIn ->
-            runCatching { ResourcesCompat.getFont(context, builtIn.resId) }.getOrNull()
-        } ?: Typeface.SANS_SERIF
-
-        val styled = Typeface.create(base, style)
-        typefaceCache[key] = styled
-        return styled
+    private fun loadTypefaceFromFile(file: File): Typeface? {
+        if (!file.exists() || file.length() < 64L) return null
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Typeface.Builder(file).build() ?: Typeface.createFromFile(file)
+            } else {
+                Typeface.createFromFile(file)
+            }
+        }.getOrNull()
     }
 
     fun getBitmap(source: String?): Bitmap? {
@@ -55,7 +114,7 @@ class ResourceCache(private val context: Context) {
                 source == "img_tex_wood" || source == "img_tex_abstract" -> decodeDrawableByName(source)
             else -> {
                 val f = File(source)
-                if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+                if (f.exists()) BitmapFactory.decodeFile(f.absolutePath, highQualityDecodeOptions()) else null
             }
         }
         if (loaded != null) {
@@ -72,7 +131,7 @@ class ResourceCache(private val context: Context) {
             "img_tex_abstract" -> R.drawable.img_tex_abstract
             else -> return null
         }
-        return BitmapFactory.decodeResource(context.resources, resId)
+        return BitmapFactory.decodeResource(context.resources, resId, highQualityDecodeOptions())
     }
 
     private fun generateProceduralTexture(key: String): Bitmap {
