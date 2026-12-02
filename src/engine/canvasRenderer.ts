@@ -242,6 +242,7 @@ function getLayerFillStyle(
       }
     } else {
       const newImg = new Image();
+      newImg.crossOrigin = 'anonymous';
       newImg.onload = () => {
         imageCache[layer.textureDataUrl!] = newImg;
         onAsyncAssetLoaded();
@@ -835,6 +836,7 @@ export function renderLayerContent(
       ctx.restore();
     } else {
       const newImg = new Image();
+      newImg.crossOrigin = 'anonymous';
       newImg.onload = () => {
         imageCache[layer.imageDataUrl!] = newImg;
         onAsyncAssetLoaded();
@@ -947,6 +949,7 @@ export function renderStudioScene(ctx: CanvasRenderingContext2D, opts: RenderSce
       ctx.restore();
     } else {
       const newImg = new Image();
+      newImg.crossOrigin = 'anonymous';
       newImg.onload = () => {
         imageCache[bgImage] = newImg;
         onAsyncAssetLoaded();

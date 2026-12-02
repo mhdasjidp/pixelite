@@ -684,6 +684,7 @@ export default function App() {
     reader.onload = () => {
       const dataUrl = reader.result as string;
       const img = new Image();
+      img.crossOrigin = 'anonymous';
       img.onload = () => {
         imageCacheRef.current[dataUrl] = img;
         if (asBg) {
@@ -801,6 +802,7 @@ export default function App() {
 
     const mergedDataUrl = off.toDataURL('image/png');
     const mergedImg = new Image();
+    mergedImg.crossOrigin = 'anonymous';
     mergedImg.onload = () => {
       imageCacheRef.current[mergedDataUrl] = mergedImg;
       setRenderTick((t) => t + 1);
@@ -892,8 +894,10 @@ export default function App() {
     const a = document.createElement('a');
     a.href = url;
     a.download = `${proj.name.replace(/\s+/g, '_')}.plp.json`;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
     showToast('Exported .plp project file');
   };
 
@@ -918,92 +922,174 @@ export default function App() {
     e.target.value = '';
   };
 
-  // --- High-Res Export & Web Share API ---
+  // --- Reliable Multi-Path High-Res Export & Web Share API ---
   const handleExportImage = async (format: ExportFormat, share: boolean) => {
-    const outW = Math.max(64, parseInt(customWInput, 10) || canvasW);
-    const outH = Math.max(64, parseInt(customHInput, 10) || canvasH);
+    try {
+      const outW = Math.max(64, parseInt(customWInput, 10) || canvasW);
+      const outH = Math.max(64, parseInt(customHInput, 10) || canvasH);
 
-    const outCanvas = document.createElement('canvas');
-    outCanvas.width = outW;
-    outCanvas.height = outH;
-    const octx = outCanvas.getContext('2d');
-    if (!octx) return;
-    octx.imageSmoothingEnabled = true;
-    octx.imageSmoothingQuality = 'high';
-
-    if ((format === 'jpeg' || format === 'pdf') && bgMode === 'transparent') {
-      octx.fillStyle = '#FFFFFF';
-      octx.fillRect(0, 0, outW, outH);
-    }
-
-    renderStudioScene(octx, {
-      canvasW,
-      canvasH,
-      bgMode,
-      bgColor,
-      bgGradient,
-      bgImage,
-      bgBlur,
-      bgGalleryId,
-      layers,
-      selectedId: null,
-      showGrid: false,
-      gridRows,
-      gridCols,
-      showSafeMargins: false,
-      globalFilters,
-      fitWidth: outW,
-      includeSelectionOverlay: false,
-      imageCache: imageCacheRef.current,
-      chromaCache: chromaCacheRef.current,
-      onAsyncAssetLoaded: () => {},
-    });
-
-    if (format === 'pdf') {
-      const dataUrl = outCanvas.toDataURL('image/jpeg', 0.96);
-      const win = window.open('', '_blank');
-      if (win) {
-        win.document.write(`
-          <html>
-            <head><title>PixelStudio Print PDF (${outW}x${outH})</title></head>
-            <body style="margin:0;display:flex;align-items:center;justify-content:center;background:#111;">
-              <img src="${dataUrl}" style="max-width:100%;max-height:100vh;" onload="window.print();" />
-            </body>
-          </html>
-        `);
-        win.document.close();
+      // Ensure all referenced images/textures are preloaded with crossOrigin = 'anonymous'
+      const urlsToPreload: string[] = [];
+      if (bgMode === 'image' && bgImage) urlsToPreload.push(bgImage);
+      for (const l of layers) {
+        if (!l.visible) continue;
+        if (l.type === 'image' && l.imageDataUrl) urlsToPreload.push(l.imageDataUrl);
+        if (l.fillType === 'texture' && l.textureDataUrl) urlsToPreload.push(l.textureDataUrl);
       }
-      setShowExportModal(false);
-      showToast('Opened Print / Save as PDF dialog');
-      return;
-    }
 
-    const mime = format === 'png' ? 'image/png' : format === 'webp' ? 'image/webp' : 'image/jpeg';
-    const ext = format === 'png' ? 'png' : format === 'webp' ? 'webp' : 'jpg';
-    const dataUrl = outCanvas.toDataURL(mime, 0.98);
+      await Promise.all(
+        urlsToPreload.map(
+          (url) =>
+            new Promise<void>((resolve) => {
+              const cached = imageCacheRef.current[url];
+              if (cached && cached.complete && cached.naturalWidth > 0) {
+                resolve();
+                return;
+              }
+              const img = new Image();
+              img.crossOrigin = 'anonymous';
+              img.onload = () => {
+                imageCacheRef.current[url] = img;
+                resolve();
+              };
+              img.onerror = () => resolve();
+              img.src = url;
+            })
+        )
+      );
 
-    if (share && navigator.share) {
-      try {
-        const res = await fetch(dataUrl);
-        const blob = await res.blob();
-        const file = new File([blob], `PixelStudio_${outW}x${outH}.${ext}`, { type: mime });
-        await navigator.share({
-          title: 'PixelStudio Artwork',
-          files: [file],
-        });
-        setShowExportModal(false);
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = outW;
+      outCanvas.height = outH;
+      const octx = outCanvas.getContext('2d');
+      if (!octx) {
+        showToast('Export failed: could not initialize canvas');
         return;
-      } catch {
-        // Fallback to download
       }
-    }
+      octx.imageSmoothingEnabled = true;
+      octx.imageSmoothingQuality = 'high';
 
-    const a = document.createElement('a');
-    a.href = dataUrl;
-    a.download = `PixelStudio_${outW}x${outH}.${ext}`;
-    a.click();
-    setShowExportModal(false);
-    showToast(`Exported ${outW}×${outH} ${ext.toUpperCase()}`);
+      if ((format === 'jpeg' || format === 'pdf') && bgMode === 'transparent') {
+        octx.fillStyle = '#FFFFFF';
+        octx.fillRect(0, 0, outW, outH);
+      }
+
+      renderStudioScene(octx, {
+        canvasW,
+        canvasH,
+        bgMode,
+        bgColor,
+        bgGradient,
+        bgImage,
+        bgBlur,
+        bgGalleryId,
+        layers,
+        selectedId: null,
+        showGrid: false,
+        gridRows,
+        gridCols,
+        showSafeMargins: false,
+        globalFilters,
+        fitWidth: outW,
+        includeSelectionOverlay: false,
+        imageCache: imageCacheRef.current,
+        chromaCache: chromaCacheRef.current,
+        onAsyncAssetLoaded: () => {},
+      });
+
+      if (format === 'pdf') {
+        const dataUrl = outCanvas.toDataURL('image/jpeg', 0.96);
+        const win = window.open('', '_blank');
+        if (win) {
+          win.document.write(`
+            <html>
+              <head><title>PixelStudio Print PDF (${outW}x${outH})</title></head>
+              <body style="margin:0;display:flex;align-items:center;justify-content:center;background:#111;">
+                <img src="${dataUrl}" style="max-width:100%;max-height:100vh;" onload="window.print();" />
+              </body>
+            </html>
+          `);
+          win.document.close();
+        }
+        setShowExportModal(false);
+        showToast('Opened Print / Save as PDF dialog');
+        return;
+      }
+
+      const mimeType =
+        format === 'png' ? 'image/png' : format === 'webp' ? 'image/webp' : 'image/jpeg';
+      const ext = format === 'png' ? 'png' : format === 'webp' ? 'webp' : 'jpg';
+      const filename = `pixelstudio_${Date.now()}.${ext}`;
+
+      const winWithBridge = window as unknown as {
+        AndroidDownloader?: {
+          saveImage?: (dataUrl: string, filename: string) => void;
+        };
+      };
+
+      // Path 1: Android WebView Native Bridge (when not explicitly invoking Share sheet)
+      if (
+        !share &&
+        winWithBridge.AndroidDownloader &&
+        typeof winWithBridge.AndroidDownloader.saveImage === 'function'
+      ) {
+        const dataUrl = outCanvas.toDataURL(mimeType, 0.96);
+        winWithBridge.AndroidDownloader.saveImage(dataUrl, filename);
+        setShowExportModal(false);
+        showToast('Saved to Gallery');
+        return;
+      }
+
+      // Generate Blob via canvas.toBlob()
+      const blob = await new Promise<Blob | null>((resolve) => {
+        outCanvas.toBlob((b) => resolve(b), mimeType, 0.96);
+      });
+
+      if (!blob) {
+        showToast('Export failed: could not encode image');
+        return;
+      }
+
+      // Path 2: Web Share API ("Share / Save to Photos" button)
+      if (share && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        const file = new File([blob], filename, { type: mimeType });
+        const canShareFiles =
+          typeof navigator.canShare === 'function' ? navigator.canShare({ files: [file] }) : true;
+        if (canShareFiles) {
+          try {
+            await navigator.share({
+              title: 'PixelStudio Artwork',
+              files: [file],
+            });
+            setShowExportModal(false);
+            showToast('Shared image successfully');
+            return;
+          } catch (err) {
+            if (err instanceof Error && err.name === 'AbortError') {
+              return;
+            }
+            // Fall through to standard object URL download if share fails
+          }
+        }
+      }
+
+      // Path 3: Standard Object URL programmatic download appended to document.body
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = filename;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
+
+      setShowExportModal(false);
+      showToast(`Saved ${filename} (${outW}×${outH})`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unknown error';
+      showToast(`Export failed: ${msg}`);
+    }
   };
 
   // --- Camera Capture Modal ---
@@ -1043,6 +1129,7 @@ export default function App() {
     octx.drawImage(video, 0, 0);
     const dataUrl = off.toDataURL('image/png');
     const img = new Image();
+    img.crossOrigin = 'anonymous';
     img.onload = () => {
       imageCacheRef.current[dataUrl] = img;
       setBgImage(dataUrl);

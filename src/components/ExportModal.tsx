@@ -149,14 +149,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           >
             Cancel
           </button>
-          <button
-            type="button"
-            onClick={() => onExport(format, true)}
-            className={`min-h-[42px] px-3.5 py-1.5 rounded-[11px] border text-xs font-semibold flex items-center gap-1.5 ${tileBaseClass}`}
-          >
-            <IconShare size={15} />
-            <span>Quick Share</span>
-          </button>
+          {format !== 'pdf' && (
+            <button
+              type="button"
+              onClick={() => onExport(format, true)}
+              className={`min-h-[42px] px-3.5 py-1.5 rounded-[11px] border text-xs font-semibold flex items-center gap-1.5 ${tileBaseClass}`}
+            >
+              <IconShare size={15} />
+              <span>Share / Save to Photos</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onExport(format, false)}

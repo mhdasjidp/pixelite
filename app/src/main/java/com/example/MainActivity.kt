@@ -1,22 +1,32 @@
 package com.example
 
 import android.annotation.SuppressLint
+import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Color
+import android.media.MediaScannerConnection
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
+import android.util.Base64
 import android.view.ViewGroup
+import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import java.io.File
+import java.io.FileOutputStream
 
 class MainActivity : ComponentActivity() {
 
@@ -41,6 +51,96 @@ class MainActivity : ComponentActivity() {
             else -> WebChromeClient.FileChooserParams.parseResult(result.resultCode, data)
         }
         callback.onReceiveValue(uris)
+    }
+
+    inner class AndroidDownloader {
+        @JavascriptInterface
+        fun saveImage(dataUrl: String, fileName: String) {
+            try {
+                val base64Payload = dataUrl.substringAfter("base64,", "")
+                if (base64Payload.isEmpty()) {
+                    runOnUiThread {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Save failed: invalid image payload",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    return
+                }
+                val bytes = Base64.decode(base64Payload, Base64.DEFAULT)
+                val safeFileName = fileName.ifBlank {
+                    "pixelstudio_${System.currentTimeMillis()}.png"
+                }
+                val mimeType = when {
+                    dataUrl.startsWith("data:image/webp", ignoreCase = true) ||
+                        safeFileName.endsWith(".webp", ignoreCase = true) -> "image/webp"
+                    dataUrl.startsWith("data:image/jpeg", ignoreCase = true) ||
+                        safeFileName.endsWith(".jpg", ignoreCase = true) ||
+                        safeFileName.endsWith(".jpeg", ignoreCase = true) -> "image/jpeg"
+                    else -> "image/png"
+                }
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Images.Media.DISPLAY_NAME, safeFileName)
+                        put(MediaStore.Images.Media.MIME_TYPE, mimeType)
+                        put(
+                            MediaStore.Images.Media.RELATIVE_PATH,
+                            Environment.DIRECTORY_PICTURES + "/PixelStudio"
+                        )
+                        put(MediaStore.Images.Media.IS_PENDING, 1)
+                    }
+                    val resolver = contentResolver
+                    val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                        ?: throw IllegalStateException("Could not create MediaStore entry")
+                    resolver.openOutputStream(uri)?.use { outStream ->
+                        outStream.write(bytes)
+                        outStream.flush()
+                    } ?: throw IllegalStateException("Could not open MediaStore output stream")
+
+                    values.clear()
+                    values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                } else {
+                    @Suppress("DEPRECATION")
+                    val picturesDir = Environment.getExternalStoragePublicDirectory(
+                        Environment.DIRECTORY_PICTURES
+                    )
+                    val targetDir = File(picturesDir, "PixelStudio")
+                    if (!targetDir.exists()) {
+                        targetDir.mkdirs()
+                    }
+                    val outFile = File(targetDir, safeFileName)
+                    FileOutputStream(outFile).use { fos ->
+                        fos.write(bytes)
+                        fos.flush()
+                    }
+                    MediaScannerConnection.scanFile(
+                        this@MainActivity,
+                        arrayOf(outFile.absolutePath),
+                        arrayOf(mimeType),
+                        null
+                    )
+                }
+
+                runOnUiThread {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Saved to Pictures/PixelStudio",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Save failed: ${e.localizedMessage ?: "Unknown error"}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -109,6 +209,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+
+        webView.addJavascriptInterface(AndroidDownloader(), "AndroidDownloader")
 
         setContentView(webView)
 
