@@ -12967,7 +12967,7 @@ function App() {
   }, [recomputeCanvasFit, drawerCollapsed]);
   const checkForUpdate = reactExports.useCallback(async () => {
     try {
-      const currentBuildId = true ? "1796210624320" : "";
+      const currentBuildId = true ? "1796211843182" : "";
       const res = await fetch("./version.json?t=" + Date.now(), { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
@@ -12998,7 +12998,7 @@ function App() {
       return;
     }
     try {
-      const currentBuildId = true ? "1796210624320" : "";
+      const currentBuildId = true ? "1796211843182" : "";
       const res = await fetch("./version.json?t=" + Date.now(), { cache: "no-store" });
       if (!res.ok) {
         showToast("Offline mode — turn on data to check for updates");
@@ -13062,6 +13062,26 @@ function App() {
       return [target, ...prev.filter((l2) => l2.id !== selectedId)];
     });
   };
+  reactExports.useEffect(() => {
+    const urls = [];
+    if (bgImage) urls.push(bgImage);
+    for (const l2 of layers) {
+      if (l2.imageDataUrl) urls.push(l2.imageDataUrl);
+      if (l2.textureDataUrl) urls.push(l2.textureDataUrl);
+    }
+    for (const url of urls) {
+      const existing = imageCacheRef.current[url];
+      if (!existing) {
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        img.onload = () => {
+          imageCacheRef.current[url] = img;
+          setRenderTick((t2) => t2 + 1);
+        };
+        img.src = url;
+      }
+    }
+  }, [bgImage, layers]);
   reactExports.useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -13424,18 +13444,76 @@ function App() {
     setSavedProjects(updated);
     showToast(`Project '${proj.name}' saved`);
   };
-  const handleExportPlpFile = () => {
-    const proj = buildCurrentProjectFile();
-    const blob = new Blob([JSON.stringify(proj, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${proj.name.replace(/\s+/g, "_")}.plp.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 1e4);
-    showToast("Exported .plp project file");
+  const dataUrlToBlobSync = (dataUrl, fallbackMime = "image/png") => {
+    const parts = dataUrl.split(",");
+    const header = parts[0] || "";
+    const base64Data = parts[1] || "";
+    const mimeMatch = header.match(/data:([^;]+)/i);
+    const mimeType = mimeMatch ? mimeMatch[1] : fallbackMime;
+    const binStr = atob(base64Data);
+    const len = binStr.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      bytes[i] = binStr.charCodeAt(i);
+    }
+    const blob = new Blob([bytes], { type: mimeType });
+    return { blob, bytes, mimeType };
+  };
+  const triggerBrowserBlobDownload = (blob, filename) => {
+    const navWithMsSave = navigator;
+    if (typeof navWithMsSave.msSaveOrOpenBlob === "function") {
+      navWithMsSave.msSaveOrOpenBlob(blob, filename);
+      return;
+    }
+    const blobUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = blobUrl;
+    link.download = filename;
+    link.rel = "noopener";
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    setTimeout(() => {
+      if (link.parentNode) {
+        link.parentNode.removeChild(link);
+      }
+    }, 350);
+    setTimeout(() => {
+      URL.revokeObjectURL(blobUrl);
+    }, 6e4);
+  };
+  const handleExportPlpFile = async () => {
+    var _a;
+    try {
+      const proj = buildCurrentProjectFile();
+      const jsonStr = JSON.stringify(proj, null, 2);
+      const filename = `${(proj.name || "pixelstudio_project").replace(/\s+/g, "_")}.plp.json`;
+      const blob = new Blob([jsonStr], { type: "application/json" });
+      const winWithBridge = window;
+      if (typeof ((_a = winWithBridge.AndroidDownloader) == null ? void 0 : _a.saveFile) === "function") {
+        const b64 = btoa(unescape(encodeURIComponent(jsonStr)));
+        winWithBridge.AndroidDownloader.saveFile(
+          `data:application/json;base64,${b64}`,
+          filename,
+          "application/json"
+        );
+        showToast(`Saved ${filename} to Downloads`);
+        return;
+      }
+      triggerBrowserBlobDownload(blob, filename);
+      const isAndroidWebView = typeof navigator !== "undefined" && /; wv\)/i.test(navigator.userAgent) && !winWithBridge.AndroidDownloader;
+      if (isAndroidWebView && typeof navigator.share === "function") {
+        const file = new File([blob], filename, { type: "application/json" });
+        if (typeof navigator.canShare !== "function" || navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: filename }).catch(() => {
+          });
+        }
+      }
+      showToast("Exported .plp project file");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Unknown error";
+      showToast(`Project export failed: ${msg}`);
+    }
   };
   const handleImportPlpFile = (e) => {
     var _a;
@@ -13531,7 +13609,7 @@ function App() {
     [canvasW, canvasH, customWInput, generateExportDataUrl]
   );
   const handleExportImage = async (format, share) => {
-    var _a;
+    var _a, _b, _c;
     try {
       const outW = Math.max(64, parseInt(customWInput, 10) || canvasW);
       const outH = Math.max(64, parseInt(customHInput, 10) || canvasH);
@@ -13542,41 +13620,50 @@ function App() {
       }
       setExportPreviewUrl(dataUrl);
       if (format === "pdf") {
-        const win = window.open("", "_blank");
-        if (win) {
-          win.document.write(`
+        const printFrame = document.createElement("iframe");
+        printFrame.style.position = "fixed";
+        printFrame.style.right = "0";
+        printFrame.style.bottom = "0";
+        printFrame.style.width = "0";
+        printFrame.style.height = "0";
+        printFrame.style.border = "0";
+        document.body.appendChild(printFrame);
+        const frameDoc = (_a = printFrame.contentWindow) == null ? void 0 : _a.document;
+        if (frameDoc) {
+          frameDoc.open();
+          frameDoc.write(`
             <html>
               <head><title>PixelStudio Print PDF (${outW}x${outH})</title></head>
-              <body style="margin:0;display:flex;align-items:center;justify-content:center;background:#111;">
-                <img src="${dataUrl}" style="max-width:100%;max-height:100vh;" onload="window.print();" />
+              <body style="margin:0;display:flex;align-items:center;justify-content:center;">
+                <img src="${dataUrl}" style="max-width:100%;max-height:100vh;" onload="setTimeout(function(){ window.focus(); window.print(); }, 150);" />
               </body>
             </html>
           `);
-          win.document.close();
+          frameDoc.close();
+          setTimeout(() => {
+            if (printFrame.parentNode) {
+              printFrame.parentNode.removeChild(printFrame);
+            }
+          }, 6e4);
+          showToast("Opened Print / Save as PDF dialog");
+          return;
         }
-        setShowExportModal(false);
-        showToast("Opened Print / Save as PDF dialog");
-        return;
       }
       const mimeType = format === "png" ? "image/png" : format === "webp" ? "image/webp" : "image/jpeg";
       const ext = format === "png" ? "png" : format === "webp" ? "webp" : "jpg";
       const filename = "pixelstudio_" + Date.now() + "." + ext;
       const winWithBridge = window;
-      if (typeof ((_a = winWithBridge.AndroidDownloader) == null ? void 0 : _a.saveImage) === "function") {
+      if (typeof ((_b = winWithBridge.AndroidDownloader) == null ? void 0 : _b.saveImage) === "function") {
         winWithBridge.AndroidDownloader.saveImage(dataUrl, filename);
         if (!share) {
-          showToast("Saved to Gallery");
+          showToast("Saved to Pictures/PixelStudio");
           return;
         }
       }
-      if (share && typeof navigator !== "undefined" && typeof navigator.share === "function") {
-        const base64Data = dataUrl.split(",")[1] || "";
-        const binStr = atob(base64Data);
-        const bytes = new Uint8Array(binStr.length);
-        for (let i = 0; i < binStr.length; i++) {
-          bytes[i] = binStr.charCodeAt(i);
-        }
-        const file = new File([bytes], filename, { type: mimeType });
+      const { blob } = dataUrlToBlobSync(dataUrl, mimeType);
+      const file = new File([blob], filename, { type: mimeType });
+      const isAndroidWebViewWithoutBridge = typeof navigator !== "undefined" && /; wv\)/i.test(navigator.userAgent) && typeof ((_c = winWithBridge.AndroidDownloader) == null ? void 0 : _c.saveImage) !== "function";
+      if ((share || isAndroidWebViewWithoutBridge) && typeof navigator !== "undefined" && typeof navigator.share === "function") {
         const canShareFiles = typeof navigator.canShare === "function" ? navigator.canShare({ files: [file] }) : true;
         if (canShareFiles) {
           try {
@@ -13584,7 +13671,7 @@ function App() {
               files: [file],
               title: filename
             });
-            showToast("Shared image successfully");
+            showToast("Saved / Shared image successfully");
             return;
           } catch (err) {
             if (err instanceof Error && err.name === "AbortError") {
@@ -13593,14 +13680,17 @@ function App() {
           }
         }
       }
-      const link = document.createElement("a");
-      link.href = dataUrl;
-      link.download = filename;
-      link.style.display = "none";
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      showToast(`Saved ${filename} (${outW}×${outH})`);
+      triggerBrowserBlobDownload(blob, filename);
+      if (isAndroidWebViewWithoutBridge && dataUrl.length < 18e5) {
+        const dataLink = document.createElement("a");
+        dataLink.href = dataUrl;
+        dataLink.download = filename;
+        dataLink.style.display = "none";
+        document.body.appendChild(dataLink);
+        dataLink.click();
+        document.body.removeChild(dataLink);
+      }
+      showToast(`Downloaded ${filename} (${outW}×${outH})`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Unknown error";
       showToast(`Export failed: ${msg}`);
@@ -15086,7 +15176,7 @@ function App() {
             )
           ] })
         ] }) }),
-        toastMsg && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "fixed bottom-16 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full bg-slate-900/90 border border-white/15 backdrop-blur-md text-white text-xs font-medium shadow-xl z-50", children: toastMsg })
+        toastMsg && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "fixed bottom-16 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full bg-slate-900/95 border border-white/20 backdrop-blur-md text-white text-xs font-semibold shadow-2xl z-[100] pointer-events-none", children: toastMsg })
       ]
     }
   );

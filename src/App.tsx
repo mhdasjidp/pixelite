@@ -534,6 +534,28 @@ export default function App() {
     });
   };
 
+  // --- Eagerly Preload Layer & Background Images into Cache for Instant Synchronous Export ---
+  useEffect(() => {
+    const urls: string[] = [];
+    if (bgImage) urls.push(bgImage);
+    for (const l of layers) {
+      if (l.imageDataUrl) urls.push(l.imageDataUrl);
+      if (l.textureDataUrl) urls.push(l.textureDataUrl);
+    }
+    for (const url of urls) {
+      const existing = imageCacheRef.current[url];
+      if (!existing) {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          imageCacheRef.current[url] = img;
+          setRenderTick((t) => t + 1);
+        };
+        img.src = url;
+      }
+    }
+  }, [bgImage, layers]);
+
   // --- Main High-DPI Canvas Render Effect ---
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -921,18 +943,95 @@ export default function App() {
     showToast(`Project '${proj.name}' saved`);
   };
 
-  const handleExportPlpFile = () => {
-    const proj = buildCurrentProjectFile();
-    const blob = new Blob([JSON.stringify(proj, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${proj.name.replace(/\s+/g, '_')}.plp.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
-    showToast('Exported .plp project file');
+  const dataUrlToBlobSync = (
+    dataUrl: string,
+    fallbackMime = 'image/png'
+  ): { blob: Blob; bytes: Uint8Array; mimeType: string } => {
+    const parts = dataUrl.split(',');
+    const header = parts[0] || '';
+    const base64Data = parts[1] || '';
+    const mimeMatch = header.match(/data:([^;]+)/i);
+    const mimeType = mimeMatch ? mimeMatch[1] : fallbackMime;
+    const binStr = atob(base64Data);
+    const len = binStr.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      bytes[i] = binStr.charCodeAt(i);
+    }
+    const blob = new Blob([bytes], { type: mimeType });
+    return { blob, bytes, mimeType };
+  };
+
+  const triggerBrowserBlobDownload = (blob: Blob, filename: string) => {
+    const navWithMsSave = navigator as unknown as {
+      msSaveOrOpenBlob?: (b: Blob, name: string) => boolean;
+    };
+    if (typeof navWithMsSave.msSaveOrOpenBlob === 'function') {
+      navWithMsSave.msSaveOrOpenBlob(blob, filename);
+      return;
+    }
+
+    const blobUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = filename;
+    link.rel = 'noopener';
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    setTimeout(() => {
+      if (link.parentNode) {
+        link.parentNode.removeChild(link);
+      }
+    }, 350);
+    setTimeout(() => {
+      URL.revokeObjectURL(blobUrl);
+    }, 60000);
+  };
+
+  const handleExportPlpFile = async () => {
+    try {
+      const proj = buildCurrentProjectFile();
+      const jsonStr = JSON.stringify(proj, null, 2);
+      const filename = `${(proj.name || 'pixelstudio_project').replace(/\s+/g, '_')}.plp.json`;
+      const blob = new Blob([jsonStr], { type: 'application/json' });
+
+      const winWithBridge = window as unknown as {
+        AndroidDownloader?: {
+          saveFile?: (base64Data: string, filename: string, mimeType: string) => void;
+        };
+      };
+
+      if (typeof winWithBridge.AndroidDownloader?.saveFile === 'function') {
+        const b64 = btoa(unescape(encodeURIComponent(jsonStr)));
+        winWithBridge.AndroidDownloader.saveFile(
+          `data:application/json;base64,${b64}`,
+          filename,
+          'application/json'
+        );
+        showToast(`Saved ${filename} to Downloads`);
+        return;
+      }
+
+      triggerBrowserBlobDownload(blob, filename);
+
+      const isAndroidWebView =
+        typeof navigator !== 'undefined' &&
+        /; wv\)/i.test(navigator.userAgent) &&
+        !winWithBridge.AndroidDownloader;
+
+      if (isAndroidWebView && typeof navigator.share === 'function') {
+        const file = new File([blob], filename, { type: 'application/json' });
+        if (typeof navigator.canShare !== 'function' || navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: filename }).catch(() => {});
+        }
+      }
+
+      showToast('Exported .plp project file');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unknown error';
+      showToast(`Project export failed: ${msg}`);
+    }
   };
 
   const handleImportPlpFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1036,7 +1135,7 @@ export default function App() {
     [canvasW, canvasH, customWInput, generateExportDataUrl]
   );
 
-  // --- Synchronous Data URL Export, Native Android Bridge & Web Share API ---
+  // --- Synchronous Data URL + Blob Object URL Export, Native Android Bridge & Web Share API ---
   const handleExportImage = async (format: ExportFormat, share: boolean) => {
     try {
       const outW = Math.max(64, parseInt(customWInput, 10) || canvasW);
@@ -1050,21 +1149,34 @@ export default function App() {
       setExportPreviewUrl(dataUrl);
 
       if (format === 'pdf') {
-        const win = window.open('', '_blank');
-        if (win) {
-          win.document.write(`
+        const printFrame = document.createElement('iframe');
+        printFrame.style.position = 'fixed';
+        printFrame.style.right = '0';
+        printFrame.style.bottom = '0';
+        printFrame.style.width = '0';
+        printFrame.style.height = '0';
+        printFrame.style.border = '0';
+        document.body.appendChild(printFrame);
+        const frameDoc = printFrame.contentWindow?.document;
+        if (frameDoc) {
+          frameDoc.open();
+          frameDoc.write(`
             <html>
               <head><title>PixelStudio Print PDF (${outW}x${outH})</title></head>
-              <body style="margin:0;display:flex;align-items:center;justify-content:center;background:#111;">
-                <img src="${dataUrl}" style="max-width:100%;max-height:100vh;" onload="window.print();" />
+              <body style="margin:0;display:flex;align-items:center;justify-content:center;">
+                <img src="${dataUrl}" style="max-width:100%;max-height:100vh;" onload="setTimeout(function(){ window.focus(); window.print(); }, 150);" />
               </body>
             </html>
           `);
-          win.document.close();
+          frameDoc.close();
+          setTimeout(() => {
+            if (printFrame.parentNode) {
+              printFrame.parentNode.removeChild(printFrame);
+            }
+          }, 60000);
+          showToast('Opened Print / Save as PDF dialog');
+          return;
         }
-        setShowExportModal(false);
-        showToast('Opened Print / Save as PDF dialog');
-        return;
       }
 
       const mimeType =
@@ -1078,22 +1190,31 @@ export default function App() {
         };
       };
 
+      // 1. Native Android WebView Bridge (saves directly to Pictures/PixelStudio)
       if (typeof winWithBridge.AndroidDownloader?.saveImage === 'function') {
         winWithBridge.AndroidDownloader.saveImage(dataUrl, filename);
         if (!share) {
-          showToast('Saved to Gallery');
+          showToast('Saved to Pictures/PixelStudio');
           return;
         }
       }
 
-      if (share && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-        const base64Data = dataUrl.split(',')[1] || '';
-        const binStr = atob(base64Data);
-        const bytes = new Uint8Array(binStr.length);
-        for (let i = 0; i < binStr.length; i++) {
-          bytes[i] = binStr.charCodeAt(i);
-        }
-        const file = new File([bytes], filename, { type: mimeType });
+      // Convert dataUrl synchronously to Blob so we never lose user-gesture activation
+      // and never hit Chromium's 2MB data: URL download limit
+      const { blob } = dataUrlToBlobSync(dataUrl, mimeType);
+      const file = new File([blob], filename, { type: mimeType });
+
+      // 2. Explicit Share button OR older Android WebView APK without AndroidDownloader
+      const isAndroidWebViewWithoutBridge =
+        typeof navigator !== 'undefined' &&
+        /; wv\)/i.test(navigator.userAgent) &&
+        typeof winWithBridge.AndroidDownloader?.saveImage !== 'function';
+
+      if (
+        (share || isAndroidWebViewWithoutBridge) &&
+        typeof navigator !== 'undefined' &&
+        typeof navigator.share === 'function'
+      ) {
         const canShareFiles =
           typeof navigator.canShare === 'function' ? navigator.canShare({ files: [file] }) : true;
         if (canShareFiles) {
@@ -1102,25 +1223,32 @@ export default function App() {
               files: [file],
               title: filename,
             });
-            showToast('Shared image successfully');
+            showToast('Saved / Shared image successfully');
             return;
           } catch (err) {
             if (err instanceof Error && err.name === 'AbortError') {
               return;
             }
+            // Fall through to browser download if share fails
           }
         }
       }
 
-      const link = document.createElement('a');
-      link.href = dataUrl;
-      link.download = filename;
-      link.style.display = 'none';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      // 3. Synchronous Blob Object URL download (works for any resolution/file size in Chrome, Safari, Firefox, Edge, PWA)
+      triggerBrowserBlobDownload(blob, filename);
 
-      showToast(`Saved ${filename} (${outW}×${outH})`);
+      // If inside an older WebView with DownloadListener that only accepts data:image/ URLs under 1.8MB
+      if (isAndroidWebViewWithoutBridge && dataUrl.length < 1800000) {
+        const dataLink = document.createElement('a');
+        dataLink.href = dataUrl;
+        dataLink.download = filename;
+        dataLink.style.display = 'none';
+        document.body.appendChild(dataLink);
+        dataLink.click();
+        document.body.removeChild(dataLink);
+      }
+
+      showToast(`Downloaded ${filename} (${outW}×${outH})`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unknown error';
       showToast(`Export failed: ${msg}`);
@@ -2636,7 +2764,7 @@ export default function App() {
       )}
 
       {toastMsg && (
-        <div className="fixed bottom-16 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full bg-slate-900/90 border border-white/15 backdrop-blur-md text-white text-xs font-medium shadow-xl z-50">
+        <div className="fixed bottom-16 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full bg-slate-900/95 border border-white/20 backdrop-blur-md text-white text-xs font-semibold shadow-2xl z-[100] pointer-events-none">
           {toastMsg}
         </div>
       )}

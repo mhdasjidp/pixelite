@@ -151,6 +151,69 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+
+        @JavascriptInterface
+        fun saveFile(dataUrl: String, fileName: String, mimeType: String) {
+            try {
+                val base64Payload = dataUrl.substringAfter("base64,", "")
+                if (base64Payload.isEmpty()) return
+                val bytes = Base64.decode(base64Payload, Base64.DEFAULT)
+                val safeFileName = fileName.ifBlank { "pixelstudio_${System.currentTimeMillis()}.plp.json" }
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, safeFileName)
+                        put(MediaStore.Downloads.MIME_TYPE, mimeType.ifBlank { "application/json" })
+                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/PixelStudio")
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val resolver = contentResolver
+                    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: throw IllegalStateException("Could not create Downloads entry")
+                    resolver.openOutputStream(uri)?.use { outStream ->
+                        outStream.write(bytes)
+                        outStream.flush()
+                    }
+                    values.clear()
+                    values.put(MediaStore.Downloads.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                } else {
+                    @Suppress("DEPRECATION")
+                    val downloadsDir = Environment.getExternalStoragePublicDirectory(
+                        Environment.DIRECTORY_DOWNLOADS
+                    )
+                    val targetDir = File(downloadsDir, "PixelStudio")
+                    if (!targetDir.exists()) targetDir.mkdirs()
+                    val outFile = File(targetDir, safeFileName)
+                    FileOutputStream(outFile).use { fos ->
+                        fos.write(bytes)
+                        fos.flush()
+                    }
+                    MediaScannerConnection.scanFile(
+                        this@MainActivity,
+                        arrayOf(outFile.absolutePath),
+                        arrayOf(mimeType.ifBlank { "application/json" }),
+                        null
+                    )
+                }
+
+                runOnUiThread {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Saved to Downloads/PixelStudio",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Save failed: ${e.localizedMessage ?: "Unknown error"}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
     }
 
     inner class AndroidUpdater {
@@ -489,6 +552,33 @@ class MainActivity : ComponentActivity() {
                 }
                 val fileName = "pixelstudio_${System.currentTimeMillis()}.$ext"
                 androidDownloader.saveImage(url, fileName)
+            } else if (url.startsWith("blob:", ignoreCase = true)) {
+                val safeMime = mimetype ?: "image/png"
+                val ext = when {
+                    safeMime.contains("webp", ignoreCase = true) -> "webp"
+                    safeMime.contains("jpeg", ignoreCase = true) || safeMime.contains("jpg", ignoreCase = true) -> "jpg"
+                    safeMime.contains("json", ignoreCase = true) -> "plp.json"
+                    else -> "png"
+                }
+                val fileName = "pixelstudio_${System.currentTimeMillis()}.$ext"
+                val js = """
+                    (function() {
+                      fetch('$url').then(function(r) { return r.blob(); }).then(function(b) {
+                        var reader = new FileReader();
+                        reader.onloadend = function() {
+                          if (window.AndroidDownloader) {
+                            if ('$ext' === 'plp.json' && window.AndroidDownloader.saveFile) {
+                              window.AndroidDownloader.saveFile(reader.result, '$fileName', '$safeMime');
+                            } else if (window.AndroidDownloader.saveImage) {
+                              window.AndroidDownloader.saveImage(reader.result, '$fileName');
+                            }
+                          }
+                        };
+                        reader.readAsDataURL(b);
+                      });
+                    })();
+                """.trimIndent()
+                webView.evaluateJavascript(js, null)
             }
         }
 
