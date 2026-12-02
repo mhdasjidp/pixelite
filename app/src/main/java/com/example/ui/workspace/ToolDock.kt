@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.filled.RotateRight
@@ -80,7 +81,7 @@ fun StudioToolDock(
     Surface(
         modifier = modifier
             .then(
-                if (isLandscapeSidebar) Modifier.width(330.dp).fillMaxHeight()
+                if (isLandscapeSidebar) Modifier.widthIn(min = 340.dp, max = 380.dp).width(360.dp).fillMaxHeight()
                 else Modifier.fillMaxWidth()
             ),
         color = MaterialTheme.colorScheme.surface,
@@ -167,11 +168,11 @@ fun StudioToolDock(
                     }
                 }
             } else {
-                // Horizontal Monochrome Tool Ribbon for Active Tab
+                // Tool Ribbon / Responsive Wrapping Grid for Active Tab
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .then(if (isLandscapeSidebar) Modifier.weight(1f) else Modifier.height(78.dp)),
+                        .then(if (isLandscapeSidebar) Modifier.weight(1f) else Modifier.heightIn(min = 78.dp, max = 92.dp)),
                     contentAlignment = if (isLandscapeSidebar) Alignment.TopStart else Alignment.CenterStart
                 ) {
                     when (state.activeTab) {
@@ -186,6 +187,7 @@ fun StudioToolDock(
 
                         DockTab.TEXT -> TextToolsRibbon(
                             selectedText = state.selectedLayer?.takeIf { it.type == LayerType.TEXT },
+                            isLandscapeSidebar = isLandscapeSidebar,
                             onAddText = onAddText,
                             onOpenQuotes = onOpenQuotes,
                             onOpenTool = onOpenTool,
@@ -197,6 +199,7 @@ fun StudioToolDock(
 
                         DockTab.OBJECTS -> ObjectToolsRibbon(
                             selectedObject = state.selectedLayer?.takeIf { it.type != LayerType.TEXT },
+                            isLandscapeSidebar = isLandscapeSidebar,
                             onOpenTool = onOpenTool,
                             onImportGallery = onImportGalleryObject,
                             onStartDraw = onStartDraw,
@@ -211,13 +214,17 @@ fun StudioToolDock(
 
                         DockTab.BACKGROUND -> BackgroundToolsRibbon(
                             isTransparent = state.project.background.mode == BackgroundMode.TRANSPARENT,
+                            isLandscapeSidebar = isLandscapeSidebar,
                             onOpenTool = onOpenTool,
                             onToggleTransparent = onToggleTransparentBg,
                             onUseGallery = onUseGalleryBg,
                             onUseCamera = onUseCameraBg
                         )
 
-                        DockTab.FILTERS -> FiltersToolsRibbon(onOpenTool = onOpenTool)
+                        DockTab.FILTERS -> FiltersToolsRibbon(
+                            isLandscapeSidebar = isLandscapeSidebar,
+                            onOpenTool = onOpenTool
+                        )
                     }
                 }
             }
@@ -278,9 +285,41 @@ private fun DockTabItem(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AdaptiveToolsContainer(
+    isLandscapeSidebar: Boolean,
+    content: @Composable () -> Unit
+) {
+    if (isLandscapeSidebar) {
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            content()
+        }
+    } else {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            content()
+        }
+    }
+}
+
 @Composable
 private fun TextToolsRibbon(
     selectedText: LayerItem?,
+    isLandscapeSidebar: Boolean = false,
     onAddText: () -> Unit,
     onOpenQuotes: () -> Unit,
     onOpenTool: (ActiveTool) -> Unit,
@@ -289,14 +328,7 @@ private fun TextToolsRibbon(
     onToFront: () -> Unit,
     onToBack: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+    AdaptiveToolsContainer(isLandscapeSidebar = isLandscapeSidebar) {
         if (selectedText == null) {
             ToolRibbonButton(Icons.Default.Add, "+ Text", tag = "tool_add_text", onClick = onAddText)
             ToolRibbonButton(Icons.Default.FormatQuote, "Quotes", tag = "tool_quotes", onClick = onOpenQuotes)
@@ -340,6 +372,7 @@ private fun TextToolsRibbon(
 @Composable
 private fun ObjectToolsRibbon(
     selectedObject: LayerItem?,
+    isLandscapeSidebar: Boolean = false,
     onOpenTool: (ActiveTool) -> Unit,
     onImportGallery: () -> Unit,
     onStartDraw: () -> Unit,
@@ -351,14 +384,7 @@ private fun ObjectToolsRibbon(
     onToFront: () -> Unit,
     onToBack: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+    AdaptiveToolsContainer(isLandscapeSidebar = isLandscapeSidebar) {
         if (selectedObject == null) {
             ToolRibbonButton(Icons.Default.EmojiEmotions, "Stickers", tag = "tool_obj_stickers", onClick = { onOpenTool(ActiveTool.OBJ_STICKERS) })
             ToolRibbonButton(Icons.Default.AddPhotoAlternate, "Import", tag = "tool_obj_import", onClick = onImportGallery)
@@ -407,19 +433,13 @@ private fun ObjectToolsRibbon(
 @Composable
 private fun BackgroundToolsRibbon(
     isTransparent: Boolean,
+    isLandscapeSidebar: Boolean = false,
     onOpenTool: (ActiveTool) -> Unit,
     onToggleTransparent: () -> Unit,
     onUseGallery: () -> Unit,
     onUseCamera: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+    AdaptiveToolsContainer(isLandscapeSidebar = isLandscapeSidebar) {
         ToolRibbonButton(Icons.Default.FormatColorFill, "Color", onClick = { onOpenTool(ActiveTool.BG_COLOR) })
         ToolRibbonButton(Icons.Default.GridOn, "Transparent", active = isTransparent, tag = "tool_bg_transparent", onClick = onToggleTransparent)
         ToolRibbonButton(Icons.Default.AspectRatio, "Image Size", tag = "tool_bg_size", onClick = { onOpenTool(ActiveTool.BG_IMAGE_SIZE) })
@@ -431,15 +451,11 @@ private fun BackgroundToolsRibbon(
 }
 
 @Composable
-private fun FiltersToolsRibbon(onOpenTool: (ActiveTool) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+private fun FiltersToolsRibbon(
+    isLandscapeSidebar: Boolean = false,
+    onOpenTool: (ActiveTool) -> Unit
+) {
+    AdaptiveToolsContainer(isLandscapeSidebar = isLandscapeSidebar) {
         ToolRibbonButton(Icons.AutoMirrored.Filled.RotateRight, "Rotate", onClick = { onOpenTool(ActiveTool.FILTER_ROTATE) })
         ToolRibbonButton(Icons.Default.Vignette, "Vignette", tag = "tool_filter_vignette", onClick = { onOpenTool(ActiveTool.FILTER_VIGNETTE) })
         ToolRibbonButton(Icons.Default.Grain, "Noise", onClick = { onOpenTool(ActiveTool.FILTER_NOISE) })

@@ -282,7 +282,7 @@ fun StudioTopBars(
                 IconButton(
                     onClick = { showQuickEditMenu = true },
                     enabled = sel != null,
-                    modifier = Modifier.size(40.dp).testTag("util_quick_edit_btn")
+                    modifier = Modifier.size(44.dp).testTag("util_quick_edit_btn")
                 ) {
                     Icon(
                         Icons.Default.Edit,
@@ -341,7 +341,7 @@ fun StudioTopBars(
             IconButton(
                 onClick = onDeleteSelected,
                 enabled = sel != null,
-                modifier = Modifier.size(40.dp).testTag("util_delete_btn")
+                modifier = Modifier.size(44.dp).testTag("util_delete_btn")
             ) {
                 Icon(
                     Icons.Default.Delete,
@@ -354,7 +354,7 @@ fun StudioTopBars(
             IconButton(
                 onClick = onUndo,
                 enabled = state.canUndo,
-                modifier = Modifier.size(38.dp).testTag("util_undo_btn")
+                modifier = Modifier.size(44.dp).testTag("util_undo_btn")
             ) {
                 Icon(
                     Icons.AutoMirrored.Filled.Undo,
@@ -367,7 +367,7 @@ fun StudioTopBars(
             IconButton(
                 onClick = onRedo,
                 enabled = state.canRedo,
-                modifier = Modifier.size(38.dp).testTag("util_redo_btn")
+                modifier = Modifier.size(44.dp).testTag("util_redo_btn")
             ) {
                 Icon(
                     Icons.AutoMirrored.Filled.Redo,
@@ -418,7 +418,7 @@ fun StudioTopBars(
             // Grid & Snap controls
             IconButton(
                 onClick = onToggleGrid,
-                modifier = Modifier.size(38.dp).testTag("util_grid_btn")
+                modifier = Modifier.size(44.dp).testTag("util_grid_btn")
             ) {
                 Icon(
                     Icons.Default.GridOn,
@@ -431,7 +431,7 @@ fun StudioTopBars(
             if (state.grid.showGrid) {
                 IconButton(
                     onClick = onToggleSnap,
-                    modifier = Modifier.size(34.dp).testTag("util_snap_btn")
+                    modifier = Modifier.size(44.dp).testTag("util_snap_btn")
                 ) {
                     Icon(
                         Icons.Default.GpsFixed,
@@ -442,7 +442,7 @@ fun StudioTopBars(
                 }
                 IconButton(
                     onClick = onOpenGridEditor,
-                    modifier = Modifier.size(34.dp).testTag("util_grid_edit_btn")
+                    modifier = Modifier.size(44.dp).testTag("util_grid_edit_btn")
                 ) {
                     Icon(
                         Icons.Default.Tune,

@@ -178,7 +178,7 @@ fun InteractiveCanvasWorkspace(
                         var undoCaptured = false
 
                         val sel = st.selectedLayer
-                        val handleHitR = with(density) { 26.dp.toPx() }
+                        val handleHitR = with(density) { 30.dp.toPx() }
 
                         // Determine what the user grabbed
                         if (st.zoomLockEnabled) {
@@ -691,30 +691,30 @@ private fun DrawScope.drawSelectionBoxAndHandles(layer: LayerItem, canvasToScree
 
     if (layer.locked) return
 
-    // Bottom-left Scale Handle
-    drawCircle(color = Color.White, radius = 15f, center = h.scaleHandle)
-    drawCircle(color = StudioBlue, radius = 11f, center = h.scaleHandle)
+    // Bottom-left Scale Handle (enlarged for finger & stylus accuracy)
+    drawCircle(color = Color.White, radius = 17f, center = h.scaleHandle)
+    drawCircle(color = StudioBlue, radius = 12.5f, center = h.scaleHandle)
 
     // Right-side Width-Wrap Pill (for Text layers)
     if (layer.type == LayerType.TEXT) {
         drawRoundRect(
             color = Color.White,
-            topLeft = Offset(h.widthHandle.x - 7f, h.widthHandle.y - 18f),
-            size = Size(14f, 36f),
-            cornerRadius = CornerRadius(7f, 7f)
+            topLeft = Offset(h.widthHandle.x - 8f, h.widthHandle.y - 20f),
+            size = Size(16f, 40f),
+            cornerRadius = CornerRadius(8f, 8f)
         )
         drawRoundRect(
             color = StudioBlue,
-            topLeft = Offset(h.widthHandle.x - 4.5f, h.widthHandle.y - 14f),
-            size = Size(9f, 28f),
+            topLeft = Offset(h.widthHandle.x - 5f, h.widthHandle.y - 16f),
+            size = Size(10f, 32f),
             cornerRadius = CornerRadius(5f, 5f)
         )
     }
 
     // Bottom-center Rotate Handle + Stem
     drawLine(color = boxColor, start = h.bottomCenter, end = h.rotateHandle, strokeWidth = 2.5f)
-    drawCircle(color = Color.White, radius = 15f, center = h.rotateHandle)
-    drawCircle(color = StudioCyanAccent, radius = 11f, center = h.rotateHandle)
+    drawCircle(color = Color.White, radius = 17f, center = h.rotateHandle)
+    drawCircle(color = StudioCyanAccent, radius = 12.5f, center = h.rotateHandle)
 }
 
 private fun getPerspectiveScreenPoints(layer: LayerItem, canvasToScreen: (Offset) -> Offset): List<Offset> {
