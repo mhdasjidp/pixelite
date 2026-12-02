@@ -922,50 +922,18 @@ export default function App() {
     e.target.value = '';
   };
 
-  // --- Reliable Multi-Path High-Res Export & Web Share API ---
-  const handleExportImage = async (format: ExportFormat, share: boolean) => {
-    try {
-      const outW = Math.max(64, parseInt(customWInput, 10) || canvasW);
-      const outH = Math.max(64, parseInt(customHInput, 10) || canvasH);
+  const [exportPreviewUrl, setExportPreviewUrl] = useState<string | null>(null);
 
-      // Ensure all referenced images/textures are preloaded with crossOrigin = 'anonymous'
-      const urlsToPreload: string[] = [];
-      if (bgMode === 'image' && bgImage) urlsToPreload.push(bgImage);
-      for (const l of layers) {
-        if (!l.visible) continue;
-        if (l.type === 'image' && l.imageDataUrl) urlsToPreload.push(l.imageDataUrl);
-        if (l.fillType === 'texture' && l.textureDataUrl) urlsToPreload.push(l.textureDataUrl);
-      }
+  const generateExportDataUrl = useCallback(
+    (format: ExportFormat, targetW?: number, targetH?: number): string | null => {
+      const outW = targetW || Math.max(64, parseInt(customWInput, 10) || canvasW);
+      const outH = targetH || Math.max(64, parseInt(customHInput, 10) || canvasH);
 
-      await Promise.all(
-        urlsToPreload.map(
-          (url) =>
-            new Promise<void>((resolve) => {
-              const cached = imageCacheRef.current[url];
-              if (cached && cached.complete && cached.naturalWidth > 0) {
-                resolve();
-                return;
-              }
-              const img = new Image();
-              img.crossOrigin = 'anonymous';
-              img.onload = () => {
-                imageCacheRef.current[url] = img;
-                resolve();
-              };
-              img.onerror = () => resolve();
-              img.src = url;
-            })
-        )
-      );
-
-      const outCanvas = document.createElement('canvas');
-      outCanvas.width = outW;
-      outCanvas.height = outH;
-      const octx = outCanvas.getContext('2d');
-      if (!octx) {
-        showToast('Export failed: could not initialize canvas');
-        return;
-      }
+      const exportCanvas = document.createElement('canvas');
+      exportCanvas.width = outW;
+      exportCanvas.height = outH;
+      const octx = exportCanvas.getContext('2d');
+      if (!octx) return null;
       octx.imageSmoothingEnabled = true;
       octx.imageSmoothingQuality = 'high';
 
@@ -997,8 +965,57 @@ export default function App() {
         onAsyncAssetLoaded: () => {},
       });
 
+      const mimeType =
+        format === 'png' ? 'image/png' : format === 'webp' ? 'image/webp' : 'image/jpeg';
+      return exportCanvas.toDataURL(mimeType, 0.96);
+    },
+    [
+      canvasW,
+      canvasH,
+      customWInput,
+      customHInput,
+      bgMode,
+      bgColor,
+      bgGradient,
+      bgImage,
+      bgBlur,
+      bgGalleryId,
+      layers,
+      gridRows,
+      gridCols,
+      globalFilters,
+    ]
+  );
+
+  const handleGeneratePreview = useCallback(
+    (format: ExportFormat) => {
+      try {
+        const aspect = canvasW / Math.max(1, canvasH);
+        const previewW = Math.min(1080, Math.max(64, parseInt(customWInput, 10) || canvasW));
+        const previewH = Math.max(64, Math.round(previewW / aspect));
+        const url = generateExportDataUrl(format, previewW, previewH);
+        if (url) setExportPreviewUrl(url);
+      } catch {
+        // Ignore preview error
+      }
+    },
+    [canvasW, canvasH, customWInput, generateExportDataUrl]
+  );
+
+  // --- Synchronous Data URL Export, Native Android Bridge & Web Share API ---
+  const handleExportImage = async (format: ExportFormat, share: boolean) => {
+    try {
+      const outW = Math.max(64, parseInt(customWInput, 10) || canvasW);
+      const outH = Math.max(64, parseInt(customHInput, 10) || canvasH);
+
+      const dataUrl = generateExportDataUrl(format, outW, outH);
+      if (!dataUrl) {
+        showToast('Export failed: could not initialize canvas');
+        return;
+      }
+      setExportPreviewUrl(dataUrl);
+
       if (format === 'pdf') {
-        const dataUrl = outCanvas.toDataURL('image/jpeg', 0.96);
         const win = window.open('', '_blank');
         if (win) {
           win.document.write(`
@@ -1019,7 +1036,7 @@ export default function App() {
       const mimeType =
         format === 'png' ? 'image/png' : format === 'webp' ? 'image/webp' : 'image/jpeg';
       const ext = format === 'png' ? 'png' : format === 'webp' ? 'webp' : 'jpg';
-      const filename = `pixelstudio_${Date.now()}.${ext}`;
+      const filename = 'pixelstudio_' + Date.now() + '.' + ext;
 
       const winWithBridge = window as unknown as {
         AndroidDownloader?: {
@@ -1027,64 +1044,48 @@ export default function App() {
         };
       };
 
-      // Path 1: Android WebView Native Bridge (when not explicitly invoking Share sheet)
-      if (
-        !share &&
-        winWithBridge.AndroidDownloader &&
-        typeof winWithBridge.AndroidDownloader.saveImage === 'function'
-      ) {
-        const dataUrl = outCanvas.toDataURL(mimeType, 0.96);
+      if (typeof winWithBridge.AndroidDownloader?.saveImage === 'function') {
         winWithBridge.AndroidDownloader.saveImage(dataUrl, filename);
-        setShowExportModal(false);
-        showToast('Saved to Gallery');
-        return;
+        if (!share) {
+          showToast('Saved to Gallery');
+          return;
+        }
       }
 
-      // Generate Blob via canvas.toBlob()
-      const blob = await new Promise<Blob | null>((resolve) => {
-        outCanvas.toBlob((b) => resolve(b), mimeType, 0.96);
-      });
-
-      if (!blob) {
-        showToast('Export failed: could not encode image');
-        return;
-      }
-
-      // Path 2: Web Share API ("Share / Save to Photos" button)
       if (share && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-        const file = new File([blob], filename, { type: mimeType });
+        const base64Data = dataUrl.split(',')[1] || '';
+        const binStr = atob(base64Data);
+        const bytes = new Uint8Array(binStr.length);
+        for (let i = 0; i < binStr.length; i++) {
+          bytes[i] = binStr.charCodeAt(i);
+        }
+        const file = new File([bytes], filename, { type: mimeType });
         const canShareFiles =
           typeof navigator.canShare === 'function' ? navigator.canShare({ files: [file] }) : true;
         if (canShareFiles) {
           try {
             await navigator.share({
-              title: 'PixelStudio Artwork',
               files: [file],
+              title: filename,
             });
-            setShowExportModal(false);
             showToast('Shared image successfully');
             return;
           } catch (err) {
             if (err instanceof Error && err.name === 'AbortError') {
               return;
             }
-            // Fall through to standard object URL download if share fails
           }
         }
       }
 
-      // Path 3: Standard Object URL programmatic download appended to document.body
-      const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');
-      link.href = objectUrl;
+      link.href = dataUrl;
       link.download = filename;
       link.style.display = 'none';
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
-      setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
 
-      setShowExportModal(false);
       showToast(`Saved ${filename} (${outW}×${outH})`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unknown error';
@@ -2382,6 +2383,8 @@ export default function App() {
           setCustomWInput={setCustomWInput}
           setCustomHInput={setCustomHInput}
           darkDock={darkDock}
+          previewDataUrl={exportPreviewUrl}
+          onGeneratePreview={handleGeneratePreview}
           onClose={() => setShowExportModal(false)}
           onExport={handleExportImage}
         />

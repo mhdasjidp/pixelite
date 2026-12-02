@@ -210,7 +210,21 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        webView.addJavascriptInterface(AndroidDownloader(), "AndroidDownloader")
+        val androidDownloader = AndroidDownloader()
+        webView.addJavascriptInterface(androidDownloader, "AndroidDownloader")
+        webView.setDownloadListener { url, _, _, mimetype, _ ->
+            if (url.startsWith("data:image/", ignoreCase = true)) {
+                val ext = when {
+                    mimetype.equals("image/webp", ignoreCase = true) ||
+                        url.startsWith("data:image/webp", ignoreCase = true) -> "webp"
+                    mimetype.equals("image/jpeg", ignoreCase = true) ||
+                        url.startsWith("data:image/jpeg", ignoreCase = true) -> "jpg"
+                    else -> "png"
+                }
+                val fileName = "pixelstudio_${System.currentTimeMillis()}.$ext"
+                androidDownloader.saveImage(url, fileName)
+            }
+        }
 
         setContentView(webView)
 
