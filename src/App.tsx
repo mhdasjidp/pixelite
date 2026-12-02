@@ -1,4 +1,54 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
+import {
+  IconPlus,
+  IconType,
+  IconShapes,
+  IconImage,
+  IconDownload,
+  IconQuote,
+  IconRefreshCw,
+  IconSun,
+  IconMoon,
+  IconTrash,
+  IconCopy,
+  IconUndo,
+  IconRedo,
+  IconZoom,
+  IconGrid,
+  IconLayers,
+  IconEdit,
+  IconPalette,
+  IconBringFront,
+  IconSendBack,
+  IconTextSize,
+  IconDroplet,
+  IconFontFamily,
+  IconBoldStyle,
+  IconItalicStyle,
+  IconStroke,
+  IconCube3D,
+  IconSquare,
+  IconCircle,
+  IconTriangle,
+  IconStar,
+  IconHeart,
+  IconTransparency,
+  IconGradient,
+  IconSparkles,
+  IconSliders,
+  IconCanvasFrame,
+  IconEye,
+  IconEyeOff,
+  IconLock,
+  IconUnlock,
+  IconClose,
+  IconChevronDown,
+  IconChevronUp,
+  IconUpload,
+  IconAlignLeft,
+  IconAlignCenter,
+  IconAlignRight,
+} from './Icons';
 
 declare const __APP_BUILD_ID__: string;
 
@@ -126,10 +176,10 @@ export default function App() {
       letterSpacing: 0,
       lineSpacing: 1.2,
       bgEnabled: false,
-      bgColor: '#1976D2',
+      bgColor: '#2563EB',
       bgRadius: 16,
       depth3d: 0,
-      depthColor: '#0D47A1',
+      depthColor: '#1E3A8A',
     },
   ]);
 
@@ -137,6 +187,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<DockTab>('text');
   const [activeTool, setActiveTool] = useState<string>('edit');
   const [darkDock, setDarkDock] = useState(true);
+  const [drawerCollapsed, setDrawerCollapsed] = useState(false);
   const [zoomLock, setZoomLock] = useState(false);
   const [zoomScale, setZoomScale] = useState(1);
   const [panOffset, setPanOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -190,12 +241,12 @@ export default function App() {
     setTimeout(() => setToastMsg(null), 2600);
   };
 
-  // --- Auto-fit and center canvas whenever pasteboard or inspector panel resizes ---
+  // --- Auto-fit and center canvas whenever pasteboard or inspector drawer resizes ---
   const recomputeCanvasFit = useCallback(() => {
     const el = pasteboardRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const pad = 28;
+    const pad = rect.width < 640 ? 18 : 28;
     const availW = Math.max(120, rect.width - pad * 2);
     const availH = Math.max(120, rect.height - pad * 2);
     const scale = Math.min(availW / Math.max(1, canvasW), availH / Math.max(1, canvasH));
@@ -207,19 +258,24 @@ export default function App() {
 
   useEffect(() => {
     recomputeCanvasFit();
+    const timer = setTimeout(recomputeCanvasFit, 240);
     const el = pasteboardRef.current;
     if (!el || typeof ResizeObserver === 'undefined') {
       window.addEventListener('resize', recomputeCanvasFit);
-      return () => window.removeEventListener('resize', recomputeCanvasFit);
+      return () => {
+        clearTimeout(timer);
+        window.removeEventListener('resize', recomputeCanvasFit);
+      };
     }
     const ro = new ResizeObserver(() => recomputeCanvasFit());
     ro.observe(el);
     window.addEventListener('orientationchange', recomputeCanvasFit);
     return () => {
+      clearTimeout(timer);
       ro.disconnect();
       window.removeEventListener('orientationchange', recomputeCanvasFit);
     };
-  }, [recomputeCanvasFit]);
+  }, [recomputeCanvasFit, drawerCollapsed]);
 
   // --- Version Check on Load & Visibility Change ---
   const checkForUpdate = useCallback(async () => {
@@ -375,7 +431,7 @@ export default function App() {
 
           if (layer.bgEnabled) {
             ctx.save();
-            ctx.fillStyle = layer.bgColor || '#1976D2';
+            ctx.fillStyle = layer.bgColor || '#2563EB';
             const bw = layer.width;
             const bh = Math.max(layer.height, totalH + 32);
             ctx.beginPath();
@@ -391,7 +447,7 @@ export default function App() {
 
             if (layer.depth3d && layer.depth3d > 0) {
               ctx.save();
-              ctx.fillStyle = layer.depthColor || '#0D47A1';
+              ctx.fillStyle = layer.depthColor || '#1E3A8A';
               for (let d = layer.depth3d; d >= 1; d--) {
                 ctx.fillText(line, lx + d * 0.7, ly + d * 0.7);
               }
@@ -418,6 +474,27 @@ export default function App() {
             ctx.moveTo(0, -hh);
             ctx.lineTo(hw, hh);
             ctx.lineTo(-hw, hh);
+            ctx.closePath();
+          } else if (layer.shapeKind === 'star') {
+            const spikes = 5;
+            const outerR = Math.min(hw, hh);
+            const innerR = outerR * 0.45;
+            for (let i = 0; i < spikes * 2; i++) {
+              const r = i % 2 === 0 ? outerR : innerR;
+              const angle = (i * Math.PI) / spikes - Math.PI / 2;
+              const px = Math.cos(angle) * r;
+              const py = Math.sin(angle) * r;
+              if (i === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+            ctx.closePath();
+          } else if (layer.shapeKind === 'heart') {
+            const topCurveHeight = hh * 0.6;
+            ctx.moveTo(0, -hh * 0.35);
+            ctx.bezierCurveTo(0, -hh, -hw, -hh, -hw, -hh * 0.35);
+            ctx.bezierCurveTo(-hw, topCurveHeight * 0.5, 0, hh * 0.65, 0, hh);
+            ctx.bezierCurveTo(0, hh * 0.65, hw, topCurveHeight * 0.5, hw, -hh * 0.35);
+            ctx.bezierCurveTo(hw, -hh, 0, -hh, 0, -hh * 0.35);
             ctx.closePath();
           } else {
             ctx.roundRect(-hw, -hh, layer.width, layer.height, layer.shapeKind === 'rounded' ? 28 : 0);
@@ -450,7 +527,7 @@ export default function App() {
       // 3. Grid overlay
       if (showGrid && includeSelectionOverlay) {
         ctx.save();
-        ctx.strokeStyle = 'rgba(0, 229, 255, 0.45)';
+        ctx.strokeStyle = 'rgba(59, 130, 246, 0.45)';
         ctx.lineWidth = 2;
         for (let i = 1; i < 3; i++) {
           ctx.beginPath();
@@ -470,7 +547,7 @@ export default function App() {
         const displayScale = fitSize.w / Math.max(1, canvasW);
         const invScale = 1 / Math.max(0.15, displayScale);
         const handleRadius = 15 * invScale; // >= 30px diameter on screen
-        const innerRadius = 11 * invScale;
+        const innerRadius = 10.5 * invScale;
 
         ctx.save();
         ctx.translate(selectedLayer.x, selectedLayer.y);
@@ -479,9 +556,9 @@ export default function App() {
         const hw = selectedLayer.width / 2;
         const hh = selectedLayer.height / 2;
 
-        ctx.strokeStyle = selectedLayer.locked ? '#FFB300' : '#00E5FF';
-        ctx.lineWidth = 2.5 * invScale;
-        ctx.setLineDash([10 * invScale, 7 * invScale]);
+        ctx.strokeStyle = selectedLayer.locked ? '#F59E0B' : '#3B82F6';
+        ctx.lineWidth = 2.25 * invScale;
+        ctx.setLineDash([10 * invScale, 6 * invScale]);
         ctx.strokeRect(-hw, -hh, selectedLayer.width, selectedLayer.height);
         ctx.setLineDash([]);
 
@@ -493,7 +570,7 @@ export default function App() {
           ctx.fill();
           ctx.beginPath();
           ctx.arc(-hw, hh, innerRadius, 0, Math.PI * 2);
-          ctx.fillStyle = '#1976D2';
+          ctx.fillStyle = '#2563EB';
           ctx.fill();
 
           // Right-middle Width Handle (for Text)
@@ -506,7 +583,7 @@ export default function App() {
             ctx.fill();
             ctx.beginPath();
             ctx.roundRect(hw - (pw * 0.65) / 2, -(ph * 0.78) / 2, pw * 0.65, ph * 0.78, 5 * invScale);
-            ctx.fillStyle = '#1976D2';
+            ctx.fillStyle = '#2563EB';
             ctx.fill();
           }
 
@@ -515,8 +592,8 @@ export default function App() {
           ctx.beginPath();
           ctx.moveTo(0, hh);
           ctx.lineTo(0, hh + rotDist);
-          ctx.strokeStyle = '#00E5FF';
-          ctx.lineWidth = 2.5 * invScale;
+          ctx.strokeStyle = '#3B82F6';
+          ctx.lineWidth = 2.25 * invScale;
           ctx.stroke();
 
           ctx.beginPath();
@@ -525,7 +602,7 @@ export default function App() {
           ctx.fill();
           ctx.beginPath();
           ctx.arc(0, hh + rotDist, innerRadius, 0, Math.PI * 2);
-          ctx.fillStyle = '#00E5FF';
+          ctx.fillStyle = '#06B6D4';
           ctx.fill();
         }
         ctx.restore();
@@ -583,6 +660,7 @@ export default function App() {
     setLayers((prev) => [...prev, newLayer]);
     setSelectedId(id);
     setActiveTab('text');
+    setDrawerCollapsed(false);
   };
 
   const addShape = (kind: LayerItem['shapeKind'] = 'rounded') => {
@@ -601,7 +679,7 @@ export default function App() {
       height: sz,
       rotation: 0,
       opacity: 1,
-      fill: '#1976D2',
+      fill: '#2563EB',
       strokeColor: '#FFFFFF',
       strokeWidth: 0,
       shadowEnabled: false,
@@ -614,6 +692,7 @@ export default function App() {
     setLayers((prev) => [...prev, newLayer]);
     setSelectedId(id);
     setActiveTab('objects');
+    setDrawerCollapsed(false);
   };
 
   const handleImportImage = (e: React.ChangeEvent<HTMLInputElement>, asBg = false) => {
@@ -661,6 +740,7 @@ export default function App() {
           setLayers((prev) => [...prev, newLayer]);
           setSelectedId(id);
           setActiveTab('objects');
+          setDrawerCollapsed(false);
           showToast('High-resolution image imported');
         }
       };
@@ -821,7 +901,10 @@ export default function App() {
     for (let i = layers.length - 1; i >= 0; i--) {
       const l = layers[i];
       if (!l.visible || l.locked) continue;
-      if (Math.abs(cx - l.x) <= l.width / 2 + hitRadiusCanvas * 0.35 && Math.abs(cy - l.y) <= l.height / 2 + hitRadiusCanvas * 0.35) {
+      if (
+        Math.abs(cx - l.x) <= l.width / 2 + hitRadiusCanvas * 0.35 &&
+        Math.abs(cy - l.y) <= l.height / 2 + hitRadiusCanvas * 0.35
+      ) {
         setSelectedId(l.id);
         dragStateRef.current = {
           mode: 'move',
@@ -864,7 +947,9 @@ export default function App() {
       const dx = cx - st.startX;
       const dy = cy - st.startY;
       setLayers((prev) =>
-        prev.map((l) => (l.id === st.layerId ? { ...l, x: Math.round(st.origX + dx), y: Math.round(st.origY + dy) } : l))
+        prev.map((l) =>
+          l.id === st.layerId ? { ...l, x: Math.round(st.origX + dx), y: Math.round(st.origY + dy) } : l
+        )
       );
     } else if (st.mode === 'scale') {
       const origDist = Math.max(20, Math.hypot(st.startX - st.origX, st.startY - st.origY));
@@ -904,44 +989,76 @@ export default function App() {
   const allFonts = [...customFonts, ...BUILT_IN_FONTS];
   const visibleFonts = fontFilter === 'All' ? allFonts : allFonts.filter((f) => f.category === fontFilter);
 
+  const glassClass = darkDock ? 'glass-dark text-slate-100' : 'glass-light text-slate-800';
+  const tileBaseClass = darkDock
+    ? 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.08] text-slate-200'
+    : 'bg-slate-900/[0.03] hover:bg-slate-900/[0.07] border-black/[0.08] text-slate-700';
+  const tileActiveClass = darkDock
+    ? 'bg-blue-600/20 border-blue-500/70 text-blue-300 ring-1 ring-blue-500/40'
+    : 'bg-blue-600/12 border-blue-600/70 text-blue-700 ring-1 ring-blue-600/30';
+  const inputSurfaceClass = darkDock
+    ? 'bg-black/35 border-white/[0.1] text-white placeholder-slate-400'
+    : 'bg-white border-black/[0.12] text-slate-900 placeholder-slate-400';
+
   return (
-    <div className="studio-root flex flex-col w-full bg-[#1E1E1E] select-none overflow-hidden">
-      {/* 1. Primary Flat Studio Blue Header (#1976D2) — 44px+ touch targets */}
-      <header className="flex items-center justify-between min-h-[52px] px-2.5 bg-[#1976D2] text-white shrink-0 shadow z-30">
-        <div className="flex items-center gap-1.5 overflow-x-auto">
+    <div
+      className={`studio-root flex flex-col w-full select-none overflow-hidden transition-colors duration-200 ${
+        darkDock ? 'bg-[#0B0E14] text-slate-100' : 'bg-[#EEF2F6] text-slate-800'
+      }`}
+    >
+      {/* 1. Primary Frosted Glass Studio Header — Compact single-row on phones & tablets */}
+      <header
+        className={`flex items-center justify-between min-h-[50px] px-2.5 border-b shrink-0 z-30 shadow-sm ${glassClass}`}
+      >
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1">
           <button
             onClick={() => addText('New Text')}
-            className="min-h-[44px] min-w-[44px] px-3 py-1.5 rounded-lg bg-white/15 active:bg-white/30 text-xs sm:text-sm font-semibold shrink-0"
-            title="Add Text"
+            className="min-h-[40px] sm:min-h-[44px] px-2.5 sm:px-3.5 py-1.5 rounded-[11px] bg-blue-600 hover:bg-blue-500 active:scale-[0.98] text-white text-xs font-semibold flex items-center gap-1.5 shrink-0 shadow-sm transition"
+            title="Add Text Layer"
           >
-            + Text
+            <IconType size={16} />
+            <span>Text</span>
           </button>
+
           <button
             onClick={() => addShape('rounded')}
-            className="min-h-[44px] min-w-[44px] px-3 py-1.5 rounded-lg bg-white/15 active:bg-white/30 text-xs sm:text-sm font-semibold shrink-0"
-            title="Add Shape"
+            className={`min-h-[40px] sm:min-h-[44px] px-2.5 sm:px-3 py-1.5 rounded-[11px] border text-xs font-medium flex items-center gap-1.5 shrink-0 active:scale-[0.98] transition ${tileBaseClass}`}
+            title="Add Shape Layer"
           >
-            + Shape
+            <IconShapes size={16} />
+            <span>Shape</span>
           </button>
-          <label className="min-h-[44px] min-w-[44px] px-3 py-1.5 rounded-lg bg-white/15 active:bg-white/30 text-xs sm:text-sm font-semibold cursor-pointer flex items-center shrink-0">
-            + Image
+
+          <label
+            className={`min-h-[40px] sm:min-h-[44px] px-2.5 sm:px-3 py-1.5 rounded-[11px] border text-xs font-medium cursor-pointer flex items-center gap-1.5 shrink-0 active:scale-[0.98] transition ${tileBaseClass}`}
+            title="Import Image Layer"
+          >
+            <IconImage size={16} />
+            <span>Image</span>
             <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImportImage(e, false)} />
           </label>
+
           <button
             onClick={() => {
               setCustomWInput(String(canvasW));
               setCustomHInput(String(canvasH));
               setShowExportModal(true);
             }}
-            className="min-h-[44px] min-w-[44px] px-3 py-1.5 rounded-lg bg-white/15 active:bg-white/30 text-xs sm:text-sm font-semibold shrink-0"
+            className={`min-h-[40px] sm:min-h-[44px] px-2.5 sm:px-3 py-1.5 rounded-[11px] border text-xs font-medium flex items-center gap-1.5 shrink-0 active:scale-[0.98] transition ${tileBaseClass}`}
+            title="Save or Export High-Res Image"
           >
-            Save / Export
+            <IconDownload size={16} />
+            <span className="hidden xs:inline">Save /</span>
+            <span>Export</span>
           </button>
+
           <button
             onClick={() => setShowQuotesModal(true)}
-            className="min-h-[44px] min-w-[44px] px-3 py-1.5 rounded-lg bg-white/15 active:bg-white/30 text-xs sm:text-sm font-semibold hidden sm:inline-flex items-center shrink-0"
+            className={`min-h-[40px] sm:min-h-[44px] px-2.5 sm:px-3 py-1.5 rounded-[11px] border text-xs font-medium flex items-center gap-1.5 shrink-0 active:scale-[0.98] transition ${tileBaseClass}`}
+            title="Insert Quote"
           >
-            Quotes
+            <IconQuote size={15} />
+            <span>Quotes</span>
           </button>
         </div>
 
@@ -950,18 +1067,18 @@ export default function App() {
           <button
             onClick={handleUpdateClick}
             data-testid="top_update_btn"
-            className={`relative flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 py-1.5 rounded-full text-xs font-semibold transition ${
+            className={`relative flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-[44px] px-3 py-1.5 rounded-[11px] border text-xs font-semibold active:scale-[0.98] transition ${
               updateAvailable
-                ? 'bg-amber-400/30 border border-amber-300 text-white'
-                : 'bg-white/15 active:bg-white/30 text-white'
+                ? 'bg-amber-500/20 border-amber-400/70 text-amber-300 ring-1 ring-amber-400/40'
+                : tileBaseClass
             }`}
             title="Check & reload latest build"
           >
-            <span>↻</span>
+            <IconRefreshCw size={15} />
             <span>Update</span>
             {updateAvailable && (
               <span
-                className="inline-block w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"
+                className="inline-block w-2 h-2 rounded-full bg-amber-400 animate-pulse"
                 title="New update available"
               />
             )}
@@ -969,21 +1086,19 @@ export default function App() {
 
           <button
             onClick={() => setDarkDock((d) => !d)}
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg bg-white/15 active:bg-white/30 text-sm"
-            title="Toggle Dock Theme"
+            className={`min-h-[40px] min-w-[40px] sm:min-h-[44px] sm:min-w-[44px] flex items-center justify-center rounded-[11px] border active:scale-[0.98] transition ${tileBaseClass}`}
+            title={darkDock ? 'Switch to Light Studio Theme' : 'Switch to Dark Studio Theme'}
           >
-            {darkDock ? '☀️' : '🌙'}
+            {darkDock ? <IconSun size={17} /> : <IconMoon size={17} />}
           </button>
         </div>
       </header>
 
-      {/* 2. Secondary Contextual Utility Bar — 44px+ touch targets */}
+      {/* 2. Secondary Frosted Quick Bar — Single horizontal row with vector SVGs */}
       <div
-        className={`flex items-center justify-between min-h-[48px] px-2.5 shrink-0 border-b z-20 ${
-          darkDock ? 'bg-[#25282E] text-white border-white/10' : 'bg-[#F3F5F8] text-slate-800 border-slate-300'
-        }`}
+        className={`flex items-center justify-between min-h-[46px] px-2.5 shrink-0 border-b z-20 ${glassClass}`}
       >
-        <div className="flex items-center gap-1.5 overflow-x-auto">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1">
           <button
             disabled={!selectedLayer}
             onClick={() => {
@@ -992,10 +1107,13 @@ export default function App() {
               setLayers((prev) => prev.filter((l) => l.id !== selectedId));
               setSelectedId(null);
             }}
-            className="min-h-[44px] min-w-[44px] px-2.5 py-1 rounded-lg text-xs font-medium bg-red-500/20 text-red-300 disabled:opacity-30 shrink-0"
+            className="min-h-[38px] sm:min-h-[42px] px-2.5 py-1 rounded-[10px] text-xs font-medium border border-red-500/25 bg-red-500/10 text-red-400 hover:bg-red-500/20 disabled:opacity-30 flex items-center gap-1.5 shrink-0 transition"
+            title="Delete Selected Layer"
           >
-            🗑️ Delete
+            <IconTrash size={15} />
+            <span className="hidden sm:inline">Delete</span>
           </button>
+
           <button
             disabled={!selectedLayer}
             onClick={() => {
@@ -1011,10 +1129,13 @@ export default function App() {
               setLayers((prev) => [...prev, copy]);
               setSelectedId(copy.id);
             }}
-            className="min-h-[44px] min-w-[44px] px-2.5 py-1 rounded-lg text-xs font-medium bg-white/10 disabled:opacity-30 shrink-0"
+            className={`min-h-[38px] sm:min-h-[42px] px-2.5 py-1 rounded-[10px] text-xs font-medium border disabled:opacity-30 flex items-center gap-1.5 shrink-0 transition ${tileBaseClass}`}
+            title="Duplicate Selected Layer"
           >
-            📋 Copy
+            <IconCopy size={15} />
+            <span className="hidden sm:inline">Copy</span>
           </button>
+
           <button
             disabled={undoStack.length === 0}
             onClick={() => {
@@ -1024,10 +1145,13 @@ export default function App() {
               setLayers(last);
               setUndoStack((u) => u.slice(0, -1));
             }}
-            className="min-h-[44px] min-w-[44px] px-2.5 py-1 rounded-lg text-xs bg-white/10 disabled:opacity-30 shrink-0"
+            className={`min-h-[38px] sm:min-h-[42px] px-2.5 py-1 rounded-[10px] text-xs font-medium border disabled:opacity-30 flex items-center gap-1.5 shrink-0 transition ${tileBaseClass}`}
+            title="Undo"
           >
-            ↶ Undo
+            <IconUndo size={15} />
+            <span className="hidden md:inline">Undo</span>
           </button>
+
           <button
             disabled={redoStack.length === 0}
             onClick={() => {
@@ -1037,62 +1161,74 @@ export default function App() {
               setLayers(next);
               setRedoStack((r) => r.slice(0, -1));
             }}
-            className="min-h-[44px] min-w-[44px] px-2.5 py-1 rounded-lg text-xs bg-white/10 disabled:opacity-30 shrink-0"
+            className={`min-h-[38px] sm:min-h-[42px] px-2.5 py-1 rounded-[10px] text-xs font-medium border disabled:opacity-30 flex items-center gap-1.5 shrink-0 transition ${tileBaseClass}`}
+            title="Redo"
           >
-            ↷ Redo
+            <IconRedo size={15} />
+            <span className="hidden md:inline">Redo</span>
           </button>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0 ml-2">
-          <div className="flex items-center rounded-lg overflow-hidden bg-white/10">
+          <div className={`flex items-center rounded-[10px] border overflow-hidden ${tileBaseClass}`}>
             <button
               onClick={() => setZoomLock((z) => !z)}
-              className={`min-h-[44px] px-2.5 py-1 text-xs font-mono ${
-                zoomLock ? 'bg-[#1976D2] text-white' : ''
+              className={`min-h-[38px] sm:min-h-[42px] px-2.5 py-1 text-xs flex items-center justify-center transition ${
+                zoomLock ? 'bg-blue-600 text-white' : ''
               }`}
-              title="Toggle Zoom Lock"
+              title="Toggle Pan / Zoom Mode"
             >
-              🔍
+              <IconZoom size={15} />
             </button>
             <button
               onClick={() => {
                 setZoomScale(1);
                 setPanOffset({ x: 0, y: 0 });
               }}
-              className="min-h-[44px] px-2 py-1 text-xs font-mono"
+              className="min-h-[38px] sm:min-h-[42px] px-2 py-1 text-[11px] font-mono"
               title="Reset Zoom to 100%"
             >
               {Math.round(zoomScale * 100)}%
             </button>
           </div>
+
           <button
             onClick={() => setShowGrid((g) => !g)}
-            className={`min-h-[44px] min-w-[44px] px-2.5 py-1 rounded-lg text-xs ${
-              showGrid ? 'bg-cyan-500 text-black font-semibold' : 'bg-white/10'
+            className={`min-h-[38px] sm:min-h-[42px] px-2.5 py-1 rounded-[10px] border text-xs font-medium flex items-center gap-1.5 transition ${
+              showGrid ? tileActiveClass : tileBaseClass
             }`}
+            title="Toggle Alignment Grid"
           >
-            # Grid
+            <IconGrid size={15} />
+            <span className="hidden sm:inline">Grid</span>
           </button>
+
           <button
             onClick={() => setShowLayers((s) => !s)}
-            className={`min-h-[44px] px-3 py-1 rounded-lg text-xs font-semibold ${
-              showLayers ? 'bg-[#1976D2] text-white' : 'bg-white/10'
+            className={`min-h-[38px] sm:min-h-[42px] px-2.5 py-1 rounded-[10px] border text-xs font-semibold flex items-center gap-1.5 transition ${
+              showLayers ? tileActiveClass : tileBaseClass
             }`}
+            title="Toggle Layers Panel"
           >
-            📚 {layers.length}
+            <IconLayers size={15} />
+            <span>{layers.length}</span>
           </button>
         </div>
       </div>
 
-      {/* 3. Adaptive Body: Portrait = Canvas Top / Dock Bottom; Landscape Tablet (>=768px) = Canvas Left / Inspector Right (340-380px) */}
+      {/* 3. Adaptive Workspace: Mobile = Canvas Top + Collapsible Bottom Drawer; Tablet/Desktop (>=768px) = Canvas Left + 350px Right Inspector */}
       <div className="studio-body">
         {/* Pasteboard Workspace with touch-action: none and automatic ResizeObserver fit */}
         <div
           ref={pasteboardRef}
-          className="canvas-pasteboard relative flex-1 flex items-center justify-center overflow-hidden bg-[#1E1E1E] p-3"
+          className={`canvas-pasteboard relative flex-1 flex items-center justify-center overflow-hidden p-2.5 sm:p-4 ${
+            darkDock
+              ? 'bg-[radial-gradient(circle_at_center,#171C28_0%,#0B0E14_100%)]'
+              : 'bg-[radial-gradient(circle_at_center,#F8FAFC_0%,#E2E8F0_100%)]'
+          }`}
         >
           <div
-            className="relative shadow-2xl overflow-hidden flex items-center justify-center"
+            className="relative shadow-[0_20px_50px_rgba(0,0,0,0.45)] ring-1 ring-black/10 overflow-hidden flex items-center justify-center transition-transform duration-75"
             style={{
               width: `${Math.round(fitSize.w * zoomScale)}px`,
               height: `${Math.round(fitSize.h * zoomScale)}px`,
@@ -1109,15 +1245,22 @@ export default function App() {
             />
           </div>
 
+          {/* Floating Frosted Glass Layers Drawer */}
           {showLayers && (
-            <div className="absolute right-0 top-0 bottom-0 w-72 max-w-[85vw] bg-[#25282E] border-l border-white/15 p-3 overflow-y-auto z-30 shadow-2xl">
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="text-sm font-bold">Layers ({layers.length})</h3>
+            <div
+              className={`absolute right-2.5 top-2.5 bottom-2.5 w-72 max-w-[86vw] rounded-2xl border p-3.5 overflow-y-auto studio-scroll z-30 shadow-2xl ${glassClass}`}
+            >
+              <div className="flex items-center justify-between mb-3 pb-2 border-b border-current/10">
+                <div className="flex items-center gap-2">
+                  <IconLayers size={16} className="text-blue-400" />
+                  <h3 className="text-xs font-bold tracking-wide uppercase">Layers ({layers.length})</h3>
+                </div>
                 <button
                   onClick={() => setShowLayers(false)}
-                  className="min-h-[44px] min-w-[44px] flex items-center justify-center text-xs rounded-lg bg-white/10"
+                  className={`min-h-[36px] min-w-[36px] flex items-center justify-center rounded-[10px] border transition ${tileBaseClass}`}
+                  title="Close Layers"
                 >
-                  ✕
+                  <IconClose size={15} />
                 </button>
               </div>
               <div className="flex flex-col gap-2">
@@ -1125,29 +1268,40 @@ export default function App() {
                   <div
                     key={l.id}
                     onClick={() => setSelectedId(l.id)}
-                    className={`flex items-center justify-between p-2 min-h-[48px] rounded-lg cursor-pointer border ${
-                      l.id === selectedId ? 'border-[#1976D2] bg-[#1976D2]/20' : 'border-white/10 bg-white/5'
+                    className={`flex items-center justify-between px-2.5 py-2 min-h-[46px] rounded-[12px] cursor-pointer border transition ${
+                      l.id === selectedId ? tileActiveClass : tileBaseClass
                     }`}
                   >
-                    <span className="text-xs font-medium truncate max-w-[130px]">{l.name}</span>
+                    <div className="flex items-center gap-2 min-w-0">
+                      {l.type === 'text' ? (
+                        <IconType size={14} className="opacity-70" />
+                      ) : l.type === 'shape' ? (
+                        <IconShapes size={14} className="opacity-70" />
+                      ) : (
+                        <IconImage size={14} className="opacity-70" />
+                      )}
+                      <span className="text-xs font-medium truncate max-w-[125px]">{l.name}</span>
+                    </div>
                     <div className="flex items-center gap-1">
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
                           setLayers((prev) => prev.map((x) => (x.id === l.id ? { ...x, visible: !x.visible } : x)));
                         }}
-                        className="min-h-[40px] min-w-[40px] flex items-center justify-center text-xs rounded bg-white/5"
+                        className={`min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg border transition ${tileBaseClass}`}
+                        title={l.visible ? 'Hide Layer' : 'Show Layer'}
                       >
-                        {l.visible ? '👁️' : '🙈'}
+                        {l.visible ? <IconEye size={14} /> : <IconEyeOff size={14} className="opacity-50" />}
                       </button>
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
                           setLayers((prev) => prev.map((x) => (x.id === l.id ? { ...x, locked: !x.locked } : x)));
                         }}
-                        className="min-h-[40px] min-w-[40px] flex items-center justify-center text-xs rounded bg-white/5"
+                        className={`min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg border transition ${tileBaseClass}`}
+                        title={l.locked ? 'Unlock Layer' : 'Lock Layer'}
                       >
-                        {l.locked ? '🔒' : '🔓'}
+                        {l.locked ? <IconLock size={14} className="text-amber-400" /> : <IconUnlock size={14} className="opacity-60" />}
                       </button>
                     </div>
                   </div>
@@ -1157,18 +1311,35 @@ export default function App() {
           )}
         </div>
 
-        {/* 4. Adaptive Inspector Panel & 5 Persistent Tabs */}
-        <aside
-          className={`studio-inspector border-t ${
-            darkDock ? 'bg-[#25282E] text-white border-white/10' : 'bg-white text-slate-800 border-slate-200'
-          }`}
-        >
-          <div className="studio-inspector-scroll p-3">
+        {/* 4. Adaptive Frosted Glass Inspector Panel (Collapsible Bottom Drawer on Mobile, 350px Right Panel on Tablet/Desktop) */}
+        <aside className={`studio-inspector border-t md:border-t-0 md:border-l z-20 ${glassClass}`}>
+          {/* Mobile Collapsible Drawer Handle Bar */}
+          <button
+            type="button"
+            onClick={() => setDrawerCollapsed((c) => !c)}
+            className="mobile-drawer-handle flex items-center justify-between w-full px-3.5 py-1.5 border-b border-current/10 text-[11px] font-semibold tracking-wide uppercase opacity-80 hover:opacity-100 transition"
+            title={drawerCollapsed ? 'Expand Tool Drawer' : 'Minimize Tool Drawer'}
+          >
+            <span className="flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-blue-500" />
+              <span>{activeTab} Inspector</span>
+            </span>
+            <span className="w-9 h-1 rounded-full bg-current/25 mx-auto" />
+            <span className="flex items-center gap-1 text-[10px] opacity-75">
+              <span>{drawerCollapsed ? 'Expand' : 'Hide'}</span>
+              {drawerCollapsed ? <IconChevronUp size={14} /> : <IconChevronDown size={14} />}
+            </span>
+          </button>
+
+          {/* Scrollable Sub-Tool Drawer Content */}
+          <div
+            className={`studio-inspector-drawer studio-scroll p-3 ${drawerCollapsed ? 'is-collapsed' : ''}`}
+          >
             {activeTab === 'presets' && (
               <div className="grid grid-cols-2 gap-2">
                 {[
                   { name: 'Default White', bg1: '#FFFFFF', bg2: '#FFFFFF', txt: 'New Text', color: '#212121', mode: 'color' as const },
-                  { name: 'Classic Studio', bg1: '#1A237E', bg2: '#0D47A1', txt: 'PIXEL STUDIO', color: '#FFFFFF', mode: 'gradient' as const },
+                  { name: 'Classic Studio', bg1: '#1E3A8A', bg2: '#0F172A', txt: 'PIXEL STUDIO', color: '#FFFFFF', mode: 'gradient' as const },
                   { name: 'Cyber Neon', bg1: '#140024', bg2: '#310055', txt: 'NEON VIVID', color: '#00E5FF', mode: 'gradient' as const },
                   { name: 'Malayalam Greeting', bg1: '#004D40', bg2: '#00796B', txt: 'നമസ്കാരം', color: '#FFE082', font: 'Noto Sans Malayalam', mode: 'gradient' as const },
                   { name: 'Arabic Calligraphy', bg1: '#1B1B1B', bg2: '#37474F', txt: 'مرحبا بكم', color: '#FFD54F', font: 'Cairo', mode: 'gradient' as const },
@@ -1188,9 +1359,15 @@ export default function App() {
                         }));
                       }
                     }}
-                    className="min-h-[44px] px-3 py-2 rounded-lg text-xs font-semibold bg-[#1976D2] text-white active:opacity-80"
+                    className={`min-h-[48px] px-3 py-2 rounded-[12px] border text-xs font-semibold flex items-center justify-between active:scale-[0.98] transition ${tileBaseClass}`}
                   >
-                    {tpl.name}
+                    <span className="truncate">{tpl.name}</span>
+                    <span
+                      className="w-5 h-5 rounded-full border border-white/30 shrink-0 ml-2 shadow-inner"
+                      style={{
+                        background: tpl.mode === 'gradient' ? `linear-gradient(135deg, ${tpl.bg1}, ${tpl.bg2})` : tpl.bg1,
+                      }}
+                    />
                   </button>
                 ))}
               </div>
@@ -1200,14 +1377,14 @@ export default function App() {
               <div className="flex flex-col gap-3">
                 {selectedLayer && selectedLayer.type === 'text' ? (
                   <>
-                    {/* Responsive Wrapping Tool Grid — Prevents Horizontal Clipping */}
+                    {/* Responsive 4-Column Vector Tool Grid — Zero Text Clipping */}
                     <div className="tool-grid">
                       {[
-                        { id: 'styles', icon: '🎨', label: 'Styles', action: () => setActiveTool('styles') },
-                        { id: 'edit', icon: '✏️', label: 'Edit', action: () => setActiveTool('edit') },
+                        { id: 'styles', icon: <IconPalette size={17} />, label: 'Styles', action: () => setActiveTool('styles') },
+                        { id: 'edit', icon: <IconEdit size={17} />, label: 'Edit', action: () => setActiveTool('edit') },
                         {
                           id: 'delete',
-                          icon: '🗑️',
+                          icon: <IconTrash size={17} />,
                           label: 'Delete',
                           action: () => {
                             pushUndo(layers);
@@ -1217,7 +1394,7 @@ export default function App() {
                         },
                         {
                           id: 'copy',
-                          icon: '📋',
+                          icon: <IconCopy size={17} />,
                           label: 'Copy',
                           action: () => {
                             pushUndo(layers);
@@ -1232,33 +1409,31 @@ export default function App() {
                             setSelectedId(copy.id);
                           },
                         },
-                        { id: 'front', icon: '⬆️', label: 'To Front', action: bringToFront },
-                        { id: 'back', icon: '⬇️', label: 'To Back', action: sendToBack },
-                        { id: 'size', icon: '🔠', label: 'Size', action: () => setActiveTool('size') },
-                        { id: 'color', icon: '🌈', label: 'Color', action: () => setActiveTool('color') },
-                        { id: 'font', icon: '🔤', label: 'Font', action: () => setActiveTool('font') },
-                        { id: 'style', icon: '𝐁', label: 'Style', action: () => setActiveTool('style') },
-                        { id: 'stroke', icon: '✒️', label: 'Stroke', action: () => setActiveTool('stroke') },
-                        { id: '3d', icon: '🧊', label: '3D Text', action: () => setActiveTool('3d') },
+                        { id: 'front', icon: <IconBringFront size={17} />, label: 'To Front', action: bringToFront },
+                        { id: 'back', icon: <IconSendBack size={17} />, label: 'To Back', action: sendToBack },
+                        { id: 'size', icon: <IconTextSize size={17} />, label: 'Size', action: () => setActiveTool('size') },
+                        { id: 'color', icon: <IconDroplet size={17} />, label: 'Color', action: () => setActiveTool('color') },
+                        { id: 'font', icon: <IconFontFamily size={17} />, label: 'Font', action: () => setActiveTool('font') },
+                        { id: 'style', icon: <IconBoldStyle size={17} />, label: 'Style', action: () => setActiveTool('style') },
+                        { id: 'stroke', icon: <IconStroke size={17} />, label: 'Stroke', action: () => setActiveTool('stroke') },
+                        { id: '3d', icon: <IconCube3D size={17} />, label: '3D Text', action: () => setActiveTool('3d') },
                       ].map((t) => (
                         <button
                           key={t.id}
                           onClick={t.action}
-                          className={`flex flex-col items-center justify-center min-h-[56px] p-1.5 rounded-lg text-[11px] font-medium border transition ${
-                            activeTool === t.id
-                              ? 'bg-[#1976D2]/20 border-[#1976D2] text-[#1976D2]'
-                              : 'bg-white/5 border-white/10'
+                          className={`flex flex-col items-center justify-center gap-1 min-h-[54px] px-1.5 py-1.5 rounded-[12px] text-[11px] font-medium border active:scale-[0.97] transition ${
+                            activeTool === t.id ? tileActiveClass : tileBaseClass
                           }`}
                         >
-                          <span className="text-base leading-none mb-1">{t.icon}</span>
-                          <span className="truncate max-w-full">{t.label}</span>
+                          {t.icon}
+                          <span className="leading-tight text-center">{t.label}</span>
                         </button>
                       ))}
                     </div>
 
                     {/* Sub-tool Inspector Controls */}
-                    <div className="flex flex-col gap-2.5 pt-2 border-t border-white/10">
-                      <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-col gap-2.5 pt-2.5 border-t border-current/10">
+                      <div className="flex items-center gap-2">
                         <input
                           type="text"
                           value={selectedLayer.text || ''}
@@ -1270,87 +1445,115 @@ export default function App() {
                             }))
                           }
                           placeholder="Enter Latin, Malayalam, or Arabic text..."
-                          className="flex-1 min-w-[180px] min-h-[44px] px-3 py-1.5 rounded-lg bg-black/25 border border-white/15 text-sm"
+                          className={`flex-1 min-w-0 min-h-[42px] px-3 py-1.5 rounded-[11px] border text-xs sm:text-sm outline-none focus:ring-2 focus:ring-blue-500/50 transition ${inputSurfaceClass}`}
                         />
-                        <input
-                          type="color"
-                          value={selectedLayer.fill}
-                          onChange={(e) => updateSelected((l) => ({ ...l, fill: e.target.value }))}
-                          className="w-11 h-11 rounded-lg cursor-pointer shrink-0"
+                        <label
+                          className="relative w-10 h-10 rounded-[11px] border border-current/20 overflow-hidden cursor-pointer shrink-0 shadow-sm"
                           title="Text Color"
-                        />
+                        >
+                          <input
+                            type="color"
+                            value={selectedLayer.fill}
+                            onChange={(e) => updateSelected((l) => ({ ...l, fill: e.target.value }))}
+                            className="absolute -inset-2 w-14 h-14 cursor-pointer opacity-0"
+                          />
+                          <span className="block w-full h-full" style={{ backgroundColor: selectedLayer.fill }} />
+                        </label>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
                         <label className="flex items-center gap-2 text-xs flex-1 min-w-[140px]">
-                          <span className="shrink-0">Size ({selectedLayer.fontSize || 80}px)</span>
+                          <span className="shrink-0 font-medium opacity-80">Size ({selectedLayer.fontSize || 80})</span>
                           <input
                             type="range"
                             min={16}
                             max={260}
                             value={selectedLayer.fontSize || 80}
                             onChange={(e) => updateSelected((l) => ({ ...l, fontSize: Number(e.target.value) }))}
-                            className="flex-1"
+                            className="studio-slider flex-1"
                           />
                         </label>
-                        <button
-                          onClick={() => updateSelected((l) => ({ ...l, bold: !l.bold }))}
-                          className={`min-h-[44px] min-w-[44px] px-3 rounded-lg text-xs font-bold ${
-                            selectedLayer.bold ? 'bg-[#1976D2] text-white' : 'bg-white/10'
-                          }`}
-                        >
-                          B
-                        </button>
-                        <button
-                          onClick={() => updateSelected((l) => ({ ...l, italic: !l.italic }))}
-                          className={`min-h-[44px] min-w-[44px] px-3 rounded-lg text-xs italic ${
-                            selectedLayer.italic ? 'bg-[#1976D2] text-white' : 'bg-white/10'
-                          }`}
-                        >
-                          I
-                        </button>
+
+                        <div className="flex items-center gap-1">
+                          <button
+                            onClick={() => updateSelected((l) => ({ ...l, bold: !l.bold }))}
+                            className={`min-h-[38px] min-w-[38px] rounded-[10px] border flex items-center justify-center transition ${
+                              selectedLayer.bold ? tileActiveClass : tileBaseClass
+                            }`}
+                            title="Bold"
+                          >
+                            <IconBoldStyle size={15} />
+                          </button>
+                          <button
+                            onClick={() => updateSelected((l) => ({ ...l, italic: !l.italic }))}
+                            className={`min-h-[38px] min-w-[38px] rounded-[10px] border flex items-center justify-center transition ${
+                              selectedLayer.italic ? tileActiveClass : tileBaseClass
+                            }`}
+                            title="Italic"
+                          >
+                            <IconItalicStyle size={15} />
+                          </button>
+                          <button
+                            onClick={() =>
+                              updateSelected((l) => ({
+                                ...l,
+                                align: l.align === 'left' ? 'center' : l.align === 'center' ? 'right' : 'left',
+                              }))
+                            }
+                            className={`min-h-[38px] min-w-[38px] rounded-[10px] border flex items-center justify-center transition ${tileBaseClass}`}
+                            title="Cycle Text Alignment"
+                          >
+                            {selectedLayer.align === 'left' ? (
+                              <IconAlignLeft size={15} />
+                            ) : selectedLayer.align === 'right' ? (
+                              <IconAlignRight size={15} />
+                            ) : (
+                              <IconAlignCenter size={15} />
+                            )}
+                          </button>
+                        </div>
+
                         <label className="flex items-center gap-1.5 text-xs">
-                          <span>3D</span>
+                          <span className="font-medium opacity-80">3D</span>
                           <input
                             type="range"
                             min={0}
                             max={30}
                             value={selectedLayer.depth3d || 0}
                             onChange={(e) => updateSelected((l) => ({ ...l, depth3d: Number(e.target.value) }))}
-                            className="w-20"
+                            className="studio-slider w-16"
                           />
                         </label>
                       </div>
 
-                      {/* Font Script Filters + Custom .ttf/.otf Font Upload */}
-                      <div className="flex flex-wrap items-center gap-1.5 py-1">
+                      {/* Font Script Filter Pills + Custom .ttf/.otf Font Upload */}
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
                         {(['All', 'Malayalam', 'Arabic', 'Latin'] as const).map((cat) => (
                           <button
                             key={cat}
                             onClick={() => setFontFilter(cat)}
-                            className={`min-h-[38px] px-3 py-1 rounded-lg text-xs ${
-                              fontFilter === cat ? 'bg-[#1976D2] text-white font-semibold' : 'bg-white/10'
+                            className={`min-h-[34px] px-2.5 py-1 rounded-[10px] border text-xs font-medium transition ${
+                              fontFilter === cat ? tileActiveClass : tileBaseClass
                             }`}
                           >
                             {cat}
                           </button>
                         ))}
-                        <label className="ml-auto min-h-[38px] px-3 py-1 rounded-lg text-xs font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-400/40 cursor-pointer flex items-center shrink-0">
-                          + .ttf/.otf
+                        <label className="ml-auto min-h-[34px] px-2.5 py-1 rounded-[10px] text-xs font-semibold bg-cyan-500/15 text-cyan-400 border border-cyan-500/35 hover:bg-cyan-500/25 cursor-pointer flex items-center gap-1 shrink-0 transition">
+                          <IconUpload size={13} />
+                          <span>.ttf/.otf</span>
                           <input type="file" accept=".ttf,.otf,.woff,.woff2" className="hidden" onChange={handleImportFont} />
                         </label>
                       </div>
 
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-36 overflow-y-auto pr-1">
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-2 gap-1.5 max-h-36 overflow-y-auto studio-scroll pr-1">
                         {visibleFonts.map((f) => (
                           <button
                             key={f.id}
                             onClick={() => updateSelected((l) => ({ ...l, fontFamily: f.family }))}
                             style={{ fontFamily: `"${f.family}", sans-serif` }}
-                            className={`min-h-[42px] px-2.5 py-1.5 rounded-lg text-xs truncate border ${
-                              selectedLayer.fontFamily === f.family
-                                ? 'bg-[#1976D2] text-white border-[#1976D2]'
-                                : 'bg-white/5 border-white/10'
+                            className={`min-h-[40px] px-2.5 py-1.5 rounded-[11px] text-xs truncate border text-left transition ${
+                              selectedLayer.fontFamily === f.family ? tileActiveClass : tileBaseClass
                             }`}
                           >
                             {f.label}
@@ -1363,16 +1566,16 @@ export default function App() {
                   <div className="tool-grid">
                     <button
                       onClick={() => addText('New Text')}
-                      className="flex flex-col items-center justify-center min-h-[60px] p-2 rounded-lg bg-[#1976D2] text-white text-xs font-semibold"
+                      className="flex flex-col items-center justify-center gap-1.5 min-h-[60px] p-2 rounded-[12px] bg-blue-600 text-white text-xs font-semibold shadow-sm active:scale-[0.98] transition"
                     >
-                      <span className="text-base mb-1">＋</span>
-                      <span>+ Text</span>
+                      <IconPlus size={18} />
+                      <span>Add Text</span>
                     </button>
                     <button
                       onClick={() => setShowQuotesModal(true)}
-                      className="flex flex-col items-center justify-center min-h-[60px] p-2 rounded-lg bg-white/10 text-xs font-semibold"
+                      className={`flex flex-col items-center justify-center gap-1.5 min-h-[60px] p-2 rounded-[12px] border text-xs font-semibold active:scale-[0.98] transition ${tileBaseClass}`}
                     >
-                      <span className="text-base mb-1">❝</span>
+                      <IconQuote size={18} />
                       <span>Quotes</span>
                     </button>
                   </div>
@@ -1385,59 +1588,78 @@ export default function App() {
                 <div className="tool-grid">
                   <button
                     onClick={() => addShape('rounded')}
-                    className="flex flex-col items-center justify-center min-h-[58px] p-1.5 rounded-lg bg-[#1976D2] text-white text-[11px] font-semibold"
+                    className={`flex flex-col items-center justify-center gap-1 min-h-[56px] p-1.5 rounded-[12px] border text-[11px] font-medium active:scale-[0.97] transition ${tileBaseClass}`}
                   >
-                    <span className="text-base mb-1">▢</span>
+                    <IconSquare size={17} />
                     <span>Rect</span>
                   </button>
                   <button
                     onClick={() => addShape('circle')}
-                    className="flex flex-col items-center justify-center min-h-[58px] p-1.5 rounded-lg bg-[#1976D2] text-white text-[11px] font-semibold"
+                    className={`flex flex-col items-center justify-center gap-1 min-h-[56px] p-1.5 rounded-[12px] border text-[11px] font-medium active:scale-[0.97] transition ${tileBaseClass}`}
                   >
-                    <span className="text-base mb-1">◯</span>
+                    <IconCircle size={17} />
                     <span>Circle</span>
                   </button>
                   <button
                     onClick={() => addShape('triangle')}
-                    className="flex flex-col items-center justify-center min-h-[58px] p-1.5 rounded-lg bg-[#1976D2] text-white text-[11px] font-semibold"
+                    className={`flex flex-col items-center justify-center gap-1 min-h-[56px] p-1.5 rounded-[12px] border text-[11px] font-medium active:scale-[0.97] transition ${tileBaseClass}`}
                   >
-                    <span className="text-base mb-1">△</span>
+                    <IconTriangle size={17} />
                     <span>Triangle</span>
                   </button>
-                  <label className="flex flex-col items-center justify-center min-h-[58px] p-1.5 rounded-lg bg-white/10 text-[11px] font-semibold cursor-pointer">
-                    <span className="text-base mb-1">🖼️</span>
+                  <button
+                    onClick={() => addShape('star')}
+                    className={`flex flex-col items-center justify-center gap-1 min-h-[56px] p-1.5 rounded-[12px] border text-[11px] font-medium active:scale-[0.97] transition ${tileBaseClass}`}
+                  >
+                    <IconStar size={17} />
+                    <span>Star</span>
+                  </button>
+                  <button
+                    onClick={() => addShape('heart')}
+                    className={`flex flex-col items-center justify-center gap-1 min-h-[56px] p-1.5 rounded-[12px] border text-[11px] font-medium active:scale-[0.97] transition ${tileBaseClass}`}
+                  >
+                    <IconHeart size={17} />
+                    <span>Heart</span>
+                  </button>
+                  <label
+                    className={`flex flex-col items-center justify-center gap-1 min-h-[56px] p-1.5 rounded-[12px] border text-[11px] font-medium cursor-pointer active:scale-[0.97] transition ${tileBaseClass}`}
+                  >
+                    <IconImage size={17} />
                     <span>Import</span>
                     <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImportImage(e, false)} />
                   </label>
                   <button
                     disabled={!selectedLayer}
                     onClick={bringToFront}
-                    className="flex flex-col items-center justify-center min-h-[58px] p-1.5 rounded-lg bg-white/10 text-[11px] font-semibold disabled:opacity-30"
+                    className={`flex flex-col items-center justify-center gap-1 min-h-[56px] p-1.5 rounded-[12px] border text-[11px] font-medium disabled:opacity-30 active:scale-[0.97] transition ${tileBaseClass}`}
                   >
-                    <span className="text-base mb-1">⬆️</span>
+                    <IconBringFront size={17} />
                     <span>To Front</span>
                   </button>
                   <button
                     disabled={!selectedLayer}
                     onClick={sendToBack}
-                    className="flex flex-col items-center justify-center min-h-[58px] p-1.5 rounded-lg bg-white/10 text-[11px] font-semibold disabled:opacity-30"
+                    className={`flex flex-col items-center justify-center gap-1 min-h-[56px] p-1.5 rounded-[12px] border text-[11px] font-medium disabled:opacity-30 active:scale-[0.97] transition ${tileBaseClass}`}
                   >
-                    <span className="text-base mb-1">⬇️</span>
+                    <IconSendBack size={17} />
                     <span>To Back</span>
                   </button>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
-                  {['⭐', '🔥', '👑', '🚀', '💎', '🎨'].map((emo) => (
-                    <button
-                      key={emo}
-                      onClick={() => addText(emo)}
-                      className="min-h-[44px] min-w-[44px] rounded-lg bg-white/10 text-lg flex items-center justify-center"
-                    >
-                      {emo}
-                    </button>
-                  ))}
-                </div>
+                {selectedLayer && selectedLayer.type === 'shape' && (
+                  <div className="flex items-center gap-3 pt-2 border-t border-current/10">
+                    <span className="text-xs font-medium opacity-80">Shape Fill</span>
+                    <label className="relative w-9 h-9 rounded-[10px] border border-current/20 overflow-hidden cursor-pointer shadow-sm">
+                      <input
+                        type="color"
+                        value={selectedLayer.fill}
+                        onChange={(e) => updateSelected((l) => ({ ...l, fill: e.target.value }))}
+                        className="absolute -inset-2 w-12 h-12 cursor-pointer opacity-0"
+                      />
+                      <span className="block w-full h-full" style={{ backgroundColor: selectedLayer.fill }} />
+                    </label>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1446,52 +1668,66 @@ export default function App() {
                 <div className="tool-grid">
                   <button
                     onClick={() => setBgMode('color')}
-                    className={`flex flex-col items-center justify-center min-h-[56px] p-1.5 rounded-lg text-[11px] font-semibold ${
-                      bgMode === 'color' ? 'bg-[#1976D2] text-white' : 'bg-white/10'
+                    className={`flex flex-col items-center justify-center gap-1 min-h-[56px] p-1.5 rounded-[12px] border text-[11px] font-medium transition ${
+                      bgMode === 'color' ? tileActiveClass : tileBaseClass
                     }`}
                   >
-                    <span className="text-base mb-1">🎨</span>
+                    <IconPalette size={17} />
                     <span>Color</span>
                   </button>
                   <button
                     onClick={() => setBgMode('transparent')}
-                    className={`flex flex-col items-center justify-center min-h-[56px] p-1.5 rounded-lg text-[11px] font-semibold ${
-                      bgMode === 'transparent' ? 'bg-[#1976D2] text-white' : 'bg-white/10'
+                    className={`flex flex-col items-center justify-center gap-1 min-h-[56px] p-1.5 rounded-[12px] border text-[11px] font-medium transition ${
+                      bgMode === 'transparent' ? tileActiveClass : tileBaseClass
                     }`}
                   >
-                    <span className="text-base mb-1">🏁</span>
+                    <IconTransparency size={17} />
                     <span>Transp.</span>
                   </button>
                   <button
                     onClick={() => setBgMode('gradient')}
-                    className={`flex flex-col items-center justify-center min-h-[56px] p-1.5 rounded-lg text-[11px] font-semibold ${
-                      bgMode === 'gradient' ? 'bg-[#1976D2] text-white' : 'bg-white/10'
+                    className={`flex flex-col items-center justify-center gap-1 min-h-[56px] p-1.5 rounded-[12px] border text-[11px] font-medium transition ${
+                      bgMode === 'gradient' ? tileActiveClass : tileBaseClass
                     }`}
                   >
-                    <span className="text-base mb-1">🌈</span>
+                    <IconGradient size={17} />
                     <span>Gradient</span>
                   </button>
-                  <label className="flex flex-col items-center justify-center min-h-[56px] p-1.5 rounded-lg bg-white/10 text-[11px] font-semibold cursor-pointer">
-                    <span className="text-base mb-1">🖼️</span>
+                  <label
+                    className={`flex flex-col items-center justify-center gap-1 min-h-[56px] p-1.5 rounded-[12px] border text-[11px] font-medium cursor-pointer transition ${tileBaseClass}`}
+                  >
+                    <IconImage size={17} />
                     <span>Gallery</span>
                     <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImportImage(e, true)} />
                   </label>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
-                  <input
-                    type="color"
-                    value={bgColor}
-                    onChange={(e) => setBgColor(e.target.value)}
-                    className="w-11 h-11 rounded-lg cursor-pointer"
-                  />
-                  {bgMode === 'gradient' && (
+                <div className="flex flex-wrap items-center gap-2 pt-2.5 border-t border-current/10">
+                  <label
+                    className="relative w-10 h-10 rounded-[11px] border border-current/20 overflow-hidden cursor-pointer shadow-sm"
+                    title="Primary Background Color"
+                  >
                     <input
                       type="color"
-                      value={bgColor2}
-                      onChange={(e) => setBgColor2(e.target.value)}
-                      className="w-11 h-11 rounded-lg cursor-pointer"
+                      value={bgColor}
+                      onChange={(e) => setBgColor(e.target.value)}
+                      className="absolute -inset-2 w-14 h-14 cursor-pointer opacity-0"
                     />
+                    <span className="block w-full h-full" style={{ backgroundColor: bgColor }} />
+                  </label>
+                  {bgMode === 'gradient' && (
+                    <label
+                      className="relative w-10 h-10 rounded-[11px] border border-current/20 overflow-hidden cursor-pointer shadow-sm"
+                      title="Secondary Gradient Color"
+                    >
+                      <input
+                        type="color"
+                        value={bgColor2}
+                        onChange={(e) => setBgColor2(e.target.value)}
+                        className="absolute -inset-2 w-14 h-14 cursor-pointer opacity-0"
+                      />
+                      <span className="block w-full h-full" style={{ backgroundColor: bgColor2 }} />
+                    </label>
                   )}
                   <div className="flex items-center gap-1.5 ml-auto">
                     <input
@@ -1504,10 +1740,10 @@ export default function App() {
                         const v = parseInt(e.target.value, 10);
                         if (v >= 64) setCanvasW(v);
                       }}
-                      className="w-24 min-h-[44px] px-2.5 py-1 rounded-lg bg-black/25 border border-white/15 text-xs font-mono"
+                      className={`w-24 min-h-[40px] px-2.5 py-1 rounded-[10px] border text-xs font-mono ${inputSurfaceClass}`}
                       placeholder="Width"
                     />
-                    <span className="text-xs">×</span>
+                    <span className="text-xs opacity-60">×</span>
                     <input
                       type="number"
                       min={64}
@@ -1518,7 +1754,7 @@ export default function App() {
                         const v = parseInt(e.target.value, 10);
                         if (v >= 64) setCanvasH(v);
                       }}
-                      className="w-24 min-h-[44px] px-2.5 py-1 rounded-lg bg-black/25 border border-white/15 text-xs font-mono"
+                      className={`w-24 min-h-[40px] px-2.5 py-1 rounded-[10px] border text-xs font-mono ${inputSurfaceClass}`}
                       placeholder="Height"
                     />
                   </div>
@@ -1530,8 +1766,8 @@ export default function App() {
               <div className="flex flex-col gap-3 text-xs">
                 {selectedLayer ? (
                   <>
-                    <label className="flex items-center justify-between gap-2 min-h-[40px]">
-                      <span>Opacity ({Math.round(selectedLayer.opacity * 100)}%)</span>
+                    <label className="flex items-center justify-between gap-3 min-h-[38px]">
+                      <span className="font-medium opacity-85">Opacity ({Math.round(selectedLayer.opacity * 100)}%)</span>
                       <input
                         type="range"
                         min={0.05}
@@ -1539,29 +1775,29 @@ export default function App() {
                         step={0.05}
                         value={selectedLayer.opacity}
                         onChange={(e) => updateSelected((l) => ({ ...l, opacity: Number(e.target.value) }))}
-                        className="w-44"
+                        className="studio-slider w-44"
                       />
                     </label>
-                    <label className="flex items-center justify-between gap-2 min-h-[40px]">
-                      <span>Rotate ({selectedLayer.rotation}°)</span>
+                    <label className="flex items-center justify-between gap-3 min-h-[38px]">
+                      <span className="font-medium opacity-85">Rotate ({selectedLayer.rotation}°)</span>
                       <input
                         type="range"
                         min={-180}
                         max={180}
                         value={selectedLayer.rotation}
                         onChange={(e) => updateSelected((l) => ({ ...l, rotation: Number(e.target.value) }))}
-                        className="w-44"
+                        className="studio-slider w-44"
                       />
                     </label>
-                    <label className="flex items-center justify-between gap-2 min-h-[40px]">
-                      <span>Stroke ({selectedLayer.strokeWidth}px)</span>
+                    <label className="flex items-center justify-between gap-3 min-h-[38px]">
+                      <span className="font-medium opacity-85">Stroke ({selectedLayer.strokeWidth}px)</span>
                       <input
                         type="range"
                         min={0}
                         max={24}
                         value={selectedLayer.strokeWidth}
                         onChange={(e) => updateSelected((l) => ({ ...l, strokeWidth: Number(e.target.value) }))}
-                        className="w-44"
+                        className="studio-slider w-44"
                       />
                     </label>
                   </>
@@ -1572,42 +1808,59 @@ export default function App() {
             )}
           </div>
 
-          {/* 5 Persistent Bottom Navigation Tabs (min-height: 52px >= 48px) */}
-          <nav className="grid grid-cols-5 min-h-[52px] border-t border-white/10 text-xs font-semibold mt-auto">
+          {/* 5 Persistent Bottom Navigation Tabs (min-height: 52px >= 48px) with Vector SVGs */}
+          <nav className="grid grid-cols-5 min-h-[52px] border-t border-current/10 text-[11px] font-semibold mt-auto">
             {(
               [
-                ['presets', 'Presets'],
-                ['text', 'A Text'],
-                ['objects', '⬡ Objects'],
-                ['canvas', '▢ Canvas'],
-                ['filters', '✨ Filters'],
-              ] as [DockTab, string][]
-            ).map(([tab, label]) => (
-              <button
-                key={tab}
-                onClick={() => {
-                  setActiveTab(tab);
-                }}
-                className={`min-h-[52px] flex items-center justify-center transition ${
-                  activeTab === tab
-                    ? 'text-[#1976D2] border-t-2 border-[#1976D2] bg-[#1976D2]/10'
-                    : 'opacity-75 active:opacity-100'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+                { tab: 'presets', label: 'Presets', icon: <IconSparkles size={17} /> },
+                { tab: 'text', label: 'Text', icon: <IconType size={17} /> },
+                { tab: 'objects', label: 'Objects', icon: <IconShapes size={17} /> },
+                { tab: 'canvas', label: 'Canvas', icon: <IconCanvasFrame size={17} /> },
+                { tab: 'filters', label: 'Filters', icon: <IconSliders size={17} /> },
+              ] as { tab: DockTab; label: string; icon: React.ReactNode }[]
+            ).map(({ tab, label, icon }) => {
+              const isActive = activeTab === tab;
+              return (
+                <button
+                  key={tab}
+                  onClick={() => {
+                    if (activeTab === tab && window.innerWidth < 768) {
+                      setDrawerCollapsed((c) => !c);
+                    } else {
+                      setActiveTab(tab);
+                      setDrawerCollapsed(false);
+                    }
+                  }}
+                  className={`min-h-[52px] flex flex-col items-center justify-center gap-0.5 transition ${
+                    isActive
+                      ? 'text-blue-500 border-t-2 border-blue-500 bg-blue-500/10'
+                      : 'opacity-70 hover:opacity-100'
+                  }`}
+                >
+                  {icon}
+                  <span>{label}</span>
+                </button>
+              );
+            })}
           </nav>
         </aside>
       </div>
 
       {/* Export High-Resolution Modal (Supports 5+ digit custom resolutions) */}
       {showExportModal && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-          <div className="bg-[#25282E] text-white rounded-xl p-5 w-full max-w-sm border border-white/15 shadow-2xl">
-            <h3 className="text-base font-bold mb-3">Export High-Res Image</h3>
-            <div className="grid grid-cols-2 gap-2 mb-3">
-              <label className="text-xs">
+        <div className="fixed inset-0 bg-black/65 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className={`rounded-2xl p-5 w-full max-w-sm border shadow-2xl ${glassClass}`}>
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-bold tracking-wide uppercase">Export High-Res Image</h3>
+              <button
+                onClick={() => setShowExportModal(false)}
+                className={`min-h-[34px] min-w-[34px] flex items-center justify-center rounded-[10px] border ${tileBaseClass}`}
+              >
+                <IconClose size={15} />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 mb-3">
+              <label className="text-xs font-medium">
                 Width (px)
                 <input
                   type="number"
@@ -1615,10 +1868,10 @@ export default function App() {
                   max={16384}
                   value={customWInput}
                   onChange={(e) => setCustomWInput(e.target.value)}
-                  className="w-full min-h-[44px] mt-1 px-2.5 py-1.5 rounded-lg bg-black/30 border border-white/20 text-sm font-mono"
+                  className={`w-full min-h-[42px] mt-1 px-2.5 py-1.5 rounded-[10px] border text-sm font-mono ${inputSurfaceClass}`}
                 />
               </label>
-              <label className="text-xs">
+              <label className="text-xs font-medium">
                 Height (px)
                 <input
                   type="number"
@@ -1626,7 +1879,7 @@ export default function App() {
                   max={16384}
                   value={customHInput}
                   onChange={(e) => setCustomHInput(e.target.value)}
-                  className="w-full min-h-[44px] mt-1 px-2.5 py-1.5 rounded-lg bg-black/30 border border-white/20 text-sm font-mono"
+                  className={`w-full min-h-[42px] mt-1 px-2.5 py-1.5 rounded-[10px] border text-sm font-mono ${inputSurfaceClass}`}
                 />
               </label>
             </div>
@@ -1644,7 +1897,7 @@ export default function App() {
                     setCustomWInput(String(w));
                     setCustomHInput(String(h));
                   }}
-                  className="min-h-[38px] px-2.5 py-1 rounded-lg bg-white/10 active:bg-white/25 text-xs"
+                  className={`min-h-[34px] px-2.5 py-1 rounded-[10px] border text-xs font-medium transition ${tileBaseClass}`}
                 >
                   {lbl}
                 </button>
@@ -1653,19 +1906,19 @@ export default function App() {
             <div className="flex justify-end gap-2">
               <button
                 onClick={() => setShowExportModal(false)}
-                className="min-h-[44px] px-3.5 py-1.5 rounded-lg bg-white/10 text-xs"
+                className={`min-h-[42px] px-3.5 py-1.5 rounded-[11px] border text-xs font-medium ${tileBaseClass}`}
               >
                 Cancel
               </button>
               <button
                 onClick={() => handleExportImage('jpeg')}
-                className="min-h-[44px] px-3.5 py-1.5 rounded-lg bg-white/15 text-xs font-semibold"
+                className={`min-h-[42px] px-3.5 py-1.5 rounded-[11px] border text-xs font-semibold ${tileBaseClass}`}
               >
                 Save JPG
               </button>
               <button
                 onClick={() => handleExportImage('png')}
-                className="min-h-[44px] px-3.5 py-1.5 rounded-lg bg-[#1976D2] text-white text-xs font-semibold"
+                className="min-h-[42px] px-3.5 py-1.5 rounded-[11px] bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-sm"
               >
                 Save PNG
               </button>
@@ -1676,10 +1929,18 @@ export default function App() {
 
       {/* Quotes Modal */}
       {showQuotesModal && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-          <div className="bg-[#25282E] text-white rounded-xl p-5 w-full max-w-sm border border-white/15 shadow-2xl">
-            <h3 className="text-base font-bold mb-3">Quotes Library</h3>
-            <div className="flex flex-col gap-2 max-h-60 overflow-y-auto mb-3">
+        <div className="fixed inset-0 bg-black/65 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className={`rounded-2xl p-5 w-full max-w-sm border shadow-2xl ${glassClass}`}>
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-bold tracking-wide uppercase">Quotes Library</h3>
+              <button
+                onClick={() => setShowQuotesModal(false)}
+                className={`min-h-[34px] min-w-[34px] flex items-center justify-center rounded-[10px] border ${tileBaseClass}`}
+              >
+                <IconClose size={15} />
+              </button>
+            </div>
+            <div className="flex flex-col gap-2 max-h-60 overflow-y-auto studio-scroll mb-3">
               {QUOTES.map((q, idx) => (
                 <button
                   key={idx}
@@ -1687,7 +1948,7 @@ export default function App() {
                     addText(q.text);
                     setShowQuotesModal(false);
                   }}
-                  className="text-left p-3 min-h-[48px] rounded-lg bg-white/5 active:bg-white/15 border border-white/10"
+                  className={`text-left p-3 min-h-[48px] rounded-[12px] border transition ${tileBaseClass}`}
                 >
                   <p className="text-xs font-medium">"{q.text}"</p>
                   <p className="text-[10px] opacity-60 mt-1">— {q.author}</p>
@@ -1697,7 +1958,7 @@ export default function App() {
             <div className="flex justify-end">
               <button
                 onClick={() => setShowQuotesModal(false)}
-                className="min-h-[44px] px-4 py-1.5 rounded-lg bg-white/10 text-xs"
+                className={`min-h-[42px] px-4 py-1.5 rounded-[11px] border text-xs font-medium ${tileBaseClass}`}
               >
                 Close
               </button>
@@ -1707,7 +1968,7 @@ export default function App() {
       )}
 
       {toastMsg && (
-        <div className="fixed bottom-16 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full bg-black/85 text-white text-xs font-medium shadow-lg z-50">
+        <div className="fixed bottom-16 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full bg-slate-900/90 border border-white/15 backdrop-blur-md text-white text-xs font-medium shadow-xl z-50">
           {toastMsg}
         </div>
       )}
