@@ -16,6 +16,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -26,9 +27,18 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 
 class MainActivity : ComponentActivity() {
+
+    companion object {
+        private const val BASE_ORIGIN = "https://mhdasjidp.github.io"
+        private const val BASE_PATH_PREFIX = "/pixelite"
+        private const val BASE_URL = "https://mhdasjidp.github.io/pixelite/"
+    }
 
     private lateinit var webView: WebView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
@@ -143,6 +153,252 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    inner class AndroidUpdater {
+        @JavascriptInterface
+        fun syncUpdate() {
+            Thread {
+                val tmpDir = File(filesDir, "web_ota_tmp")
+                try {
+                    if (tmpDir.exists()) {
+                        tmpDir.deleteRecursively()
+                    }
+                    tmpDir.mkdirs()
+
+                    val ts = System.currentTimeMillis()
+                    val indexBytes = downloadUrlBytes("${BASE_URL}index.html?t=$ts")
+                    val indexFile = File(tmpDir, "index.html")
+                    indexFile.writeBytes(indexBytes)
+
+                    // Also save version.json into OTA directory if available
+                    try {
+                        val versionBytes = downloadUrlBytes("${BASE_URL}version.json?t=$ts")
+                        File(tmpDir, "version.json").writeBytes(versionBytes)
+                    } catch (_: Exception) {
+                        // Optional version.json
+                    }
+
+                    val indexHtml = String(indexBytes, Charsets.UTF_8)
+                    val discoveredPaths = linkedSetOf<String>()
+
+                    // Extract relative asset/font/script/style paths from index.html
+                    val attrRegex = Regex("""(?:src|href)=["'](?:\./|/pixelite/|/)?([^"'?#]+)["']""")
+                    for (match in attrRegex.findAll(indexHtml)) {
+                        val raw = match.groupValues[1].trim().removePrefix("./").removePrefix("/")
+                        if (raw.isNotEmpty() && !raw.startsWith("http:") && !raw.startsWith("https:") && !raw.startsWith("data:")) {
+                            discoveredPaths.add(raw)
+                        }
+                    }
+
+                    val downloadedCssFiles = mutableListOf<Pair<String, String>>()
+                    for (relPath in discoveredPaths) {
+                        val bytes = downloadUrlBytes("$BASE_URL$relPath?t=$ts")
+                        val outFile = File(tmpDir, relPath)
+                        outFile.parentFile?.mkdirs()
+                        outFile.writeBytes(bytes)
+                        if (relPath.endsWith(".css", ignoreCase = true)) {
+                            downloadedCssFiles.add(relPath to String(bytes, Charsets.UTF_8))
+                        }
+                    }
+
+                    // Parse url(...) inside any downloaded CSS files (e.g. fonts/fonts.css or bundled CSS)
+                    val cssUrlRegex = Regex("""url\(["']?([^"')?#]+)["']?\)""")
+                    val cssAssetPaths = linkedSetOf<String>()
+                    for ((cssPath, cssContent) in downloadedCssFiles) {
+                        val cssParent = File(cssPath).parent ?: ""
+                        for (m in cssUrlRegex.findAll(cssContent)) {
+                            val ref = m.groupValues[1].trim()
+                            if (ref.isEmpty() || ref.startsWith("data:") || ref.startsWith("http:") || ref.startsWith("https:")) {
+                                continue
+                            }
+                            val cleanRef = ref.removePrefix("./").removePrefix("/")
+                            val resolved = if (ref.startsWith("./") && cssParent.isNotEmpty()) {
+                                "$cssParent/$cleanRef"
+                            } else if (!cleanRef.contains("/") && cssParent.isNotEmpty()) {
+                                "$cssParent/$cleanRef"
+                            } else {
+                                cleanRef.removePrefix("pixelite/")
+                            }
+                            if (!discoveredPaths.contains(resolved)) {
+                                cssAssetPaths.add(resolved)
+                            }
+                        }
+                    }
+
+                    for (relPath in cssAssetPaths) {
+                        val outFile = File(tmpDir, relPath)
+                        if (outFile.exists()) continue
+                        // If a font already exists in APK assets/www, we can copy it locally or download it
+                        val bytes = try {
+                            downloadUrlBytes("$BASE_URL$relPath?t=$ts")
+                        } catch (e: Exception) {
+                            assets.open("www/$relPath").use { it.readBytes() }
+                        }
+                        outFile.parentFile?.mkdirs()
+                        outFile.writeBytes(bytes)
+                    }
+
+                    // Atomically swap web_ota_tmp -> web_ota
+                    val liveDir = File(filesDir, "web_ota")
+                    val backupDir = File(filesDir, "web_ota_bak")
+                    if (backupDir.exists()) backupDir.deleteRecursively()
+                    if (liveDir.exists()) {
+                        liveDir.renameTo(backupDir)
+                    }
+                    if (!tmpDir.renameTo(liveDir)) {
+                        tmpDir.copyRecursively(liveDir, overwrite = true)
+                        tmpDir.deleteRecursively()
+                    }
+                    if (backupDir.exists()) backupDir.deleteRecursively()
+
+                    runOnUiThread {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Update installed for offline use",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        webView.clearCache(true)
+                        webView.loadUrl("$BASE_URL?v=$ts")
+                    }
+                } catch (e: Exception) {
+                    if (tmpDir.exists()) {
+                        tmpDir.deleteRecursively()
+                    }
+                    runOnUiThread {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Offline mode — turn on data to check for updates",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            }.start()
+        }
+
+        private fun downloadUrlBytes(urlStr: String): ByteArray {
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 12000
+                readTimeout = 15000
+                useCaches = false
+                setRequestProperty("Cache-Control", "no-cache")
+            }
+            try {
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    throw IllegalStateException("HTTP $code for $urlStr")
+                }
+                return conn.inputStream.use { it.readBytes() }
+            } finally {
+                conn.disconnect()
+            }
+        }
+    }
+
+    private fun resolveMimeType(path: String): String {
+        val lower = path.lowercase()
+        return when {
+            lower.endsWith(".html") || lower.endsWith(".htm") -> "text/html"
+            lower.endsWith(".js") || lower.endsWith(".mjs") -> "application/javascript"
+            lower.endsWith(".css") -> "text/css"
+            lower.endsWith(".json") -> "application/json"
+            lower.endsWith(".svg") -> "image/svg+xml"
+            lower.endsWith(".png") -> "image/png"
+            lower.endsWith(".jpg") || lower.endsWith(".jpeg") -> "image/jpeg"
+            lower.endsWith(".webp") -> "image/webp"
+            lower.endsWith(".woff2") -> "font/woff2"
+            lower.endsWith(".woff") -> "font/woff"
+            lower.endsWith(".ttf") -> "font/ttf"
+            lower.endsWith(".otf") -> "font/otf"
+            else -> "application/octet-stream"
+        }
+    }
+
+    private fun interceptOfflineOrOtaRequest(request: WebResourceRequest): WebResourceResponse? {
+        val uri = request.url ?: return null
+        val host = uri.host ?: return null
+        if (!host.equals("mhdasjidp.github.io", ignoreCase = true)) {
+            return null
+        }
+
+        val rawPath = uri.path ?: "/"
+        if (!rawPath.startsWith(BASE_PATH_PREFIX)) {
+            return null
+        }
+
+        var relPath = rawPath.removePrefix(BASE_PATH_PREFIX).trimStart('/')
+        if (relPath.isEmpty() || relPath.endsWith("/")) {
+            relPath += "index.html"
+        }
+
+        // Allow version.json to pass straight through to the network when online
+        if (relPath.equals("version.json", ignoreCase = true)) {
+            return null
+        }
+
+        val mimeType = resolveMimeType(relPath)
+        val encoding = if (
+            mimeType.startsWith("text/") ||
+            mimeType == "application/javascript" ||
+            mimeType == "application/json" ||
+            mimeType == "image/svg+xml"
+        ) "UTF-8" else null
+
+        val responseHeaders = mapOf(
+            "Access-Control-Allow-Origin" to BASE_ORIGIN,
+            "Cache-Control" to "no-cache"
+        )
+
+        // 1. Check downloaded OTA folder in filesDir/web_ota/$relPath
+        val otaFile = File(File(filesDir, "web_ota"), relPath)
+        if (otaFile.exists() && otaFile.isFile) {
+            return try {
+                WebResourceResponse(
+                    mimeType,
+                    encoding,
+                    200,
+                    "OK",
+                    responseHeaders,
+                    FileInputStream(otaFile)
+                )
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        // 2. Fallback to bundled APK assets in assets/www/$relPath
+        return try {
+            val assetStream = assets.open("www/$relPath")
+            WebResourceResponse(
+                mimeType,
+                encoding,
+                200,
+                "OK",
+                responseHeaders,
+                assetStream
+            )
+        } catch (_: Exception) {
+            // 3. Fallback to bundled res/font if a font is requested and not yet in assets/www
+            if (relPath.startsWith("fonts/") && relPath.endsWith(".ttf", ignoreCase = true)) {
+                val fontName = relPath.substringAfterLast('/').substringBeforeLast('.')
+                val resId = resources.getIdentifier(fontName, "font", packageName)
+                if (resId != 0) {
+                    return try {
+                        WebResourceResponse(
+                            "font/ttf",
+                            null,
+                            200,
+                            "OK",
+                            responseHeaders,
+                            resources.openRawResource(resId)
+                        )
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            }
+            null
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -164,7 +420,7 @@ class MainActivity : ComponentActivity() {
                 databaseEnabled = true
                 allowFileAccess = true
                 allowContentAccess = true
-                cacheMode = WebSettings.LOAD_NO_CACHE
+                cacheMode = WebSettings.LOAD_DEFAULT
                 useWideViewPort = true
                 loadWithOverviewMode = true
                 setSupportZoom(false)
@@ -174,15 +430,23 @@ class MainActivity : ComponentActivity() {
             }
 
             webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                ): WebResourceResponse? {
+                    if (request != null) {
+                        val localResp = interceptOfflineOrOtaRequest(request)
+                        if (localResp != null) {
+                            return localResp
+                        }
+                    }
+                    return super.shouldInterceptRequest(view, request)
+                }
+
                 override fun shouldOverrideUrlLoading(
                     view: WebView,
                     request: WebResourceRequest
                 ): Boolean {
-                    val url = request.url.toString()
-                    if (url.startsWith("https://mhdasjidp.github.io/pixelite")) {
-                        view.clearCache(true)
-                        return false
-                    }
                     return false
                 }
             }
@@ -212,6 +476,8 @@ class MainActivity : ComponentActivity() {
 
         val androidDownloader = AndroidDownloader()
         webView.addJavascriptInterface(androidDownloader, "AndroidDownloader")
+        webView.addJavascriptInterface(AndroidUpdater(), "AndroidUpdater")
+
         webView.setDownloadListener { url, _, _, mimetype, _ ->
             if (url.startsWith("data:image/", ignoreCase = true)) {
                 val ext = when {
@@ -243,8 +509,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun loadLiveApp() {
-        webView.clearCache(true)
-        webView.loadUrl("https://mhdasjidp.github.io/pixelite/?t=" + System.currentTimeMillis())
+        webView.loadUrl(BASE_URL)
     }
 
     override fun onDestroy() {

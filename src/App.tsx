@@ -453,19 +453,53 @@ export default function App() {
   }, [checkForUpdate]);
 
   const handleUpdateClick = async () => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      showToast('Offline mode — turn on data to check for updates');
+      return;
+    }
     try {
-      if ('serviceWorker' in navigator) {
-        const registrations = await navigator.serviceWorker.getRegistrations();
-        await Promise.all(registrations.map((reg) => reg.unregister()));
+      const currentBuildId = typeof __APP_BUILD_ID__ !== 'undefined' ? __APP_BUILD_ID__ : '';
+      const res = await fetch('./version.json?t=' + Date.now(), { cache: 'no-store' });
+      if (!res.ok) {
+        showToast('Offline mode — turn on data to check for updates');
+        return;
       }
-      if ('caches' in window) {
-        const keys = await caches.keys();
-        await Promise.all(keys.map((key) => caches.delete(key)));
+      const data = await res.json();
+      const remoteBuildId = data?.buildId ? String(data.buildId) : '';
+      if (!remoteBuildId) {
+        showToast('Offline mode — turn on data to check for updates');
+        return;
+      }
+
+      const winWithUpdater = window as unknown as {
+        AndroidUpdater?: {
+          syncUpdate?: () => void;
+        };
+      };
+
+      if (String(remoteBuildId) !== String(currentBuildId)) {
+        setUpdateAvailable(true);
+        if (typeof winWithUpdater.AndroidUpdater?.syncUpdate === 'function') {
+          showToast('Downloading update for offline use...');
+          winWithUpdater.AndroidUpdater.syncUpdate();
+          return;
+        }
+        if ('serviceWorker' in navigator) {
+          const registrations = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(registrations.map((reg) => reg.unregister()));
+        }
+        if ('caches' in window) {
+          const keys = await caches.keys();
+          await Promise.all(keys.map((key) => caches.delete(key)));
+        }
+        window.location.replace(window.location.pathname + '?v=' + remoteBuildId);
+      } else {
+        setUpdateAvailable(false);
+        showToast('PixelStudio is already up to date');
       }
     } catch {
-      // Proceed to reload even if cache clear throws
+      showToast('Offline mode — turn on data to check for updates');
     }
-    window.location.reload();
   };
 
   // --- 50-Step Undo / Redo History ---
